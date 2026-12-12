@@ -1,0 +1,8 @@
+{
+  "name": "PeerGroup",
+  "description": "Peer-to-peer knowledge community where every peer can discover live sessions, learn from peers, share skills, host sessions, and grow together.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
