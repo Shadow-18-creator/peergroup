@@ -143,39 +143,26 @@ Adaption AI is intended to connect repository analysis with AI-powered assessmen
 
 ### Evaluation Workflow
 
-1. A student submits a GitHub repository.
-2. The backend processes and validates the repository URL.
-3. The evaluator discovers relevant source files.
-4. Repository contents are collected for analysis.
-5. The AI evaluation service processes the collected code.
-6. The system generates structured evaluation results.
-7. The results can be used to provide feedback and recommendations.
+1. A student submits a GitHub repository URL or code snippet.
+2. The backend validates the GitHub URL (`parseGithubRepoUrl`) and fetches up to 80+ source files (`fetchGithubRepoFiles`).
+3. For larger repositories, files are split into Map-Reduce batches and summarized before a final synthesis pass.
+4. **Primary + Fallback Inference:** The evaluator calls your custom primary model (`ADAPTION_MODEL_ID` at `ADAPTION_API_BASE_URL`) with a shared **3–5 minute budget** (`ADAPTION_PRIMARY_TIMEOUT_MS`, default `180000` ms, capped at `300000` ms). If the primary endpoint is unreachable, fails, or exceeds the timeout budget, evaluation automatically continues on `ADAPTION_FALLBACK_MODEL_ID` (`glm-5.3-flash` at `ADAPTION_FALLBACK_BASE_URL`) with a 45-second per-request timeout.
+5. Results are normalized into a `ProjectVerificationReport` (`overallScore`, `verificationStatus`, `categoryScores`, `criticalIssues`), and positive score improvements award incremental technical credits.
 
 ### Evaluation Pipeline
 
 ```text
-Student Project Submission
+Student Project Submission (GitHub URL / Code)
           |
           v
-    GitHub Repository
+  GitHub Source Fetch & Map-Reduce Batching
           |
           v
-  Repository Processing
+  Primary Model (ADAPTION_MODEL_ID, 3-5 min budget)
           |
-          v
-    Source Discovery
+          +--- [Success within budget] ---> Normalize Report & Award Credit Delta
           |
-          v
-     Code Analysis
-          |
-          v
-   Adaption AI Inference
-          |
-          v
-  Structured Evaluation
-          |
-          v
- Feedback & Recommendations
+          +--- [Timeout / Error] ---------> Fallback Model (glm-5.3-flash, 45s) ---> Normalize Report & Award Credit Delta
 ```
 
 ### Model Development
@@ -203,12 +190,16 @@ peergroup/
 │       └── aistudio/
 │
 ├── src/
-│   ├── server/
-│   │   └── adaptionVerify.ts
-│   │
-│   └── ...
+│   ├── components/          # React views (AppWorkspace, GroupsView, ProjectsView, AdminDashboardView, LiveVideoRoom, etc.)
+│   ├── db/                  # Drizzle ORM schema, DB connection, and seed script (schema.ts, index.ts, seed.ts)
+│   ├── lib/                 # Firebase client and Firebase Admin helpers
+│   ├── middleware/          # Auth & admin middleware (auth.ts)
+│   ├── server/              # Backend services: adaptionVerify.ts, bootstrap.ts, credits.ts, payments.ts, realtime.ts, security.ts, storage.ts, zegoToken.ts
+│   ├── services/            # Client/provider wrappers (apiClient.ts, paymentProvider.ts, realtimeClient.ts, videoProvider.ts, zegoClient.ts)
+│   └── utils/               # Domain logic & 86 automated tests (*.ts, *.test.ts)
 │
-├── server.ts
+├── server.ts                # Express + WebSocket entrypoint and REST API routes
+├── CHANGELOG.md             # Feature reference, security changelog, and test coverage map
 ├── package.json
 ├── package-lock.json
 ├── render.yaml
@@ -265,12 +256,11 @@ Copy-Item .env.example .env
 Configure the required credentials and service endpoints according to `.env.example`.
 
 These may include:
-- Database configuration.
-- Authentication secrets.
-- GitHub API credentials.
-- AI inference configuration.
-- Stripe credentials.
-- Email service configuration.
+- Database configuration (`SQL_HOST`, `SQL_PORT`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `SQL_SSL`).
+- Authentication secrets (`SESSION_SECRET`, `ADMIN_EMAILS`).
+- AI inference & fallback configuration (`ADAPTION_API_KEY`, `ADAPTION_API_BASE_URL`, `ADAPTION_MODEL_ID`, `ADAPTION_FALLBACK_BASE_URL`, `ADAPTION_FALLBACK_MODEL_ID`, `ADAPTION_PRIMARY_TIMEOUT_MS`).
+- Live video credentials (`ZEGO_APP_ID`, `ZEGO_SERVER_SECRET`, `ZEGO_SERVER_URL`, `ZEGO_BACKUP_SERVER_URL`, optional `TURN_*` / `LIVEKIT_*`).
+- Stripe credentials (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `VITE_STRIPE_PUBLISHABLE_KEY`).
 
 Never commit your actual `.env` file or private credentials.
 
