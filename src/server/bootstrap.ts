@@ -420,7 +420,8 @@ export async function buildWorkspaceBootstrap(
     const avg = getAvgRating(uid);
     return {
       id: u.id,
-      email: u.email,
+      // Only the authenticated peer sees their own email; other peers get an empty string.
+      email: uid === currentUserId ? u.email : '',
       name: p.name,
       photoUrl: p.photoUrl,
       bio: p.bio,

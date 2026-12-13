@@ -644,12 +644,16 @@ async function startServer() {
         .where(eq(users.id, dbUser.id));
     }
 
+    // Never expose a real reset code unless a preview/test environment opts in explicitly.
+    const exposeResetCode =
+      process.env.ALLOW_PREVIEW_AUTH_CODES === 'true' ||
+      process.env.NODE_ENV === 'test';
+
     res.json({
       sent: true,
       message:
         'If an account exists for that email, a password reset code has been generated.',
-      // Exposed in non-SMTP preview environments so the reset workflow can be completed end-to-end
-      ...(resetCode ? { resetCode } : {}),
+      ...(exposeResetCode && resetCode ? { resetCode } : {}),
     });
   });
 
