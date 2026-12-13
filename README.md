@@ -77,6 +77,43 @@ Adaption AI is designed to support three evaluation outcomes:
 - Stripe payment integration.
 - Webhook-based payment processing.
 - Subscription-related functionality.
+- Server-authoritative **test ledger** when `STRIPE_SECRET_KEY` is not configured, so checkout, refunds, and payouts stay testable locally.
+- Plan-based commission: 12% (Free), 8% (Plus), 4% (Pro). Plan subscriptions carry no commission.
+- Stripe webhook signature verification runs on a raw request body mounted before `express.json()`.
+
+### Community Groups, Credits & Institute Leaderboards
+- Public and private groups across skills, interests, colleges, locations, career goals, projects, exam preparation, and study topics.
+- Group posts, pinned resources, group chat, join requests, and host/admin moderation.
+- **Institute vs. normal communities:** College-category groups (or groups explicitly flagged as `institute`) unlock an institute-only leaderboard, recording review panel, and credit ledger for that community's hosts/admins.
+- **Credit scoring:** leadership, technical, and teaching points recorded in an idempotent, source-keyed ledger.
+- **Room milestones:** 50 / 100 / 200 / 500 / 1,000 members award 12 / 25 / 50 / 100 / 200 leadership points.
+- **Project technical credits:** 0 points below a 40/100 Adaption AI score, then 10 / 15 / 30 / 50 points at 40 / 60 / 75 / 90+, awarding only the positive delta on re-evaluation.
+- **Teaching credits:** 5 base points once a hosted session has attendance, plus a 5 / 10 / 15 point bonus at 4.0 / 4.5 / 4.8 average review ratings.
+
+### Peer Matching, 1:1 & Group Learning
+- Reciprocal peer matching scores 0–99 (clamped to 42–98) from mutual skill swaps, shared interests, languages, session mode, availability overlap, timezone, and experience level.
+- Filters for minimum score, free-text search, session mode, and spoken language.
+- Free public sessions, approval-based sessions, and 1:1 private offers with configurable price, duration, and availability.
+- Paid masterclasses with learning outcomes, seat caps, resources, and refund windows (100% outside the window, 50% inside it, 0% once the session has started).
+- Group study rooms with public or approval-based access, participant caps, and room chat.
+- Session completion records personal notes, ratings, reviews, streaks, and learning-goal progress.
+
+### Live Sessions — WebRTC, ZEGOCLOUD & Recordings
+- Browser WebRTC rooms with STUN defaults and optional TURN credentials served from `/api/rtc/config`.
+- ZEGOCLOUD Token04 generation (`/api/zego/token`) with AES-256-CBC payloads, a 2-hour token lifetime, and optional backup server URLs.
+- Realtime WebSocket channel for notifications, direct messages, group chat, and room events.
+- Session hosts can end their own live sessions; recorded community sessions carry `pending` / `approved` / `flagged` review states with reviewer notes.
+
+---
+
+### Recent Security & Reliability Improvements (December 2026)
+
+- **Reset-code gating:** `POST /api/auth/forgot-password` returns the same neutral message for every address and only includes `resetCode` when `ALLOW_PREVIEW_AUTH_CODES=true` or `NODE_ENV=test`.
+- **Peer email privacy:** `GET /api/bootstrap` returns each peer's email only to that authenticated peer; every other peer entry receives an empty string.
+- **Ownership checks:** ending a session, cancelling or updating a booking, moderating join requests, removing members, changing admin roles, and reviewing recordings all verify host/admin ownership before mutating data.
+- **AI evaluator fallback and timeout:** the primary Adaption model gets a 3–5 minute budget (`ADAPTION_PRIMARY_TIMEOUT_MS`, default 180000 ms), then evaluation continues automatically on `glm-5.3-flash` with a 45-second timeout, including mid-run batch fallback.
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full feature history and the automated test coverage map.
 
 ---
 
@@ -248,6 +285,25 @@ npm run dev
 ```
 
 For a production build, use the scripts defined in `package.json`.
+
+### Run the Automated Test Suite
+
+Unit and integration tests use Node's built-in test runner through `tsx`:
+
+```bash
+npx tsx --test src/utils/*.test.ts
+```
+
+Static type checking (the `lint` script) runs:
+
+```bash
+npm run lint
+```
+
+The tests cover matching, community groups, institute credits and leaderboards,
+payments, security helpers, session validation, masterclasses, study rooms, and the
+Adaption AI evaluator (including batch/map-reduce and fallback behaviour). The
+feature-by-feature coverage map lives in [`CHANGELOG.md`](./CHANGELOG.md).
 
 ---
 

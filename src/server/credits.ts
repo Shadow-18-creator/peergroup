@@ -7,6 +7,7 @@ import {
   communityGroups,
   groupMembers,
 } from '../db/schema.ts';
+import type { CommunityAdminRankingEntry } from '../utils/matching.ts';
 
 export const ROOM_MILESTONE_TIERS = [
   { threshold: 50, points: 12, label: '50+ members' },
@@ -61,6 +62,67 @@ export function calculateSessionTeachingCredits(
  */
 export function getUnlockedRoomMilestones(participantCount: number) {
   return ROOM_MILESTONE_TIERS.filter((t) => participantCount >= t.threshold);
+}
+
+/**
+ * Pure fallback used whenever no explicit community_meta group_kind record exists:
+ * College-category communities are institutes, every other category is normal.
+ */
+export function resolveGroupKindFromCategory(
+  category?: string | null
+): 'normal' | 'institute' {
+  return category === 'College' ? 'institute' : 'normal';
+}
+
+/**
+ * Institute leaderboards, recordings, and credit ledgers are institute-only and
+ * visible exclusively to that community's hosts/admins.
+ */
+export function canViewInstituteLeaderboard(params: {
+  groupKind: 'normal' | 'institute';
+  isGroupAdmin: boolean;
+}): boolean {
+  return params.groupKind === 'institute' && params.isGroupAdmin;
+}
+
+export interface CommunityRankingMember {
+  userId: string;
+  name: string;
+  photoUrl: string;
+  role: 'host' | 'admin' | 'moderator' | 'member';
+  credit?: {
+    totalPoints: number;
+    leadership: number;
+    technical: number;
+    teaching: number;
+  };
+  projectsCount: number;
+  sessionsHostedCount: number;
+}
+
+/**
+ * Builds the institute/college leaderboard: members sorted by total credits
+ * (descending) and assigned 1-based ranks, with zero-credit members last.
+ */
+export function buildCommunityRankings(
+  members: readonly CommunityRankingMember[]
+): CommunityAdminRankingEntry[] {
+  return members
+    .map((member) => ({
+      rank: 0,
+      userId: member.userId,
+      name: member.name,
+      photoUrl: member.photoUrl,
+      role: member.role,
+      totalPoints: member.credit?.totalPoints ?? 0,
+      leadership: member.credit?.leadership ?? 0,
+      technical: member.credit?.technical ?? 0,
+      teaching: member.credit?.teaching ?? 0,
+      projectsCount: member.projectsCount,
+      sessionsHostedCount: member.sessionsHostedCount,
+    }))
+    .sort((a, b) => b.totalPoints - a.totalPoints)
+    .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
 }
 
 async function insertCreditEventIdempotent(params: {
@@ -238,7 +300,7 @@ export async function resolveGroupKind(
     const k = (match.metadata as Record<string, unknown>).groupKind;
     if (k === 'institute' || k === 'normal') return k;
   }
-  return category === 'College' ? 'institute' : 'normal';
+  return resolveGroupKindFromCategory(category);
 }
 
 /**
@@ -270,7 +332,7 @@ export async function getUserInstituteGroupId(userId: string): Promise<string | 
   for (const m of memberships) {
     const grp = groupById.get(m.groupId);
     if (!grp) continue;
-    const kind = kindMap.get(grp.id) ?? (grp.category === 'College' ? 'institute' : 'normal');
+    const kind = kindMap.get(grp.id) ?? resolveGroupKindFromCategory(grp.category);
     if (kind === 'institute') return grp.id;
   }
   return null;

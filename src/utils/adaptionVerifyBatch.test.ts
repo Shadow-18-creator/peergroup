@@ -1,0 +1,465 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+
+const PRIMARY_BASE_URL = 'http://127.0.0.1:4321/v1';
+const FALLBACK_BASE_URL = 'https://fallback.batch.test/api/v1';
+const PRIMARY_MODEL_ID = 'primary-batch-model';
+const FALLBACK_MODEL_ID = 'glm-5.3-flash';
+const REPO_API_URL = 'https://api.github.com/repos/peer-org/peer-repo';
+const TREE_API_URL = `${REPO_API_URL}/git/trees/main?recursive=1`;
+
+// Configured before importing the module: the fallback base URL/model are read at module load.
+process.env.ADAPTION_API_KEY = ['test', 'adaption', 'key'].join('-');
+process.env.ADAPTION_MODEL_ID = PRIMARY_MODEL_ID;
+process.env.ADAPTION_API_BASE_URL = PRIMARY_BASE_URL;
+process.env.ADAPTION_FALLBACK_MODEL_ID = FALLBACK_MODEL_ID;
+process.env.ADAPTION_FALLBACK_BASE_URL = FALLBACK_BASE_URL;
+
+const {
+  evaluateProjectWithAdaption,
+  fetchGithubRepoFiles,
+  normalizeAdaptionEvaluation,
+  parseGithubRepoUrl,
+} = await import('../server/adaptionVerify.ts');
+
+const originalFetch = globalThis.fetch;
+const fetchCalls: Array<{ url: string; body: string }> = [];
+
+type FetchHandler = (url: string, init: RequestInit | undefined) => Response | Promise<Response>;
+
+function installFetchMock(handler: FetchHandler): void {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : String((input as Request).url);
+    fetchCalls.push({ url, body: typeof init?.body === 'string' ? init.body : '' });
+    return await handler(url, init);
+  }) as typeof fetch;
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function chatPayload(payload: Record<string, unknown>): Response {
+  return jsonResponse({
+    choices: [{ message: { content: JSON.stringify(payload) } }],
+  });
+}
+
+function batchPayload(): Record<string, unknown> {
+  return {
+    batch_score: 82,
+    strengths: 'Clear module boundaries in this batch.',
+    issues: [
+      {
+        title: 'Missing validation',
+        severity: 'medium',
+        file: 'src/file1.ts',
+        description: 'Payload reaches persistence unchecked.',
+        recommendation: 'Validate with a schema.',
+      },
+    ],
+  };
+}
+
+function finalReportPayload(overallScore = 88): Record<string, unknown> {
+  return {
+    overall_score: overallScore,
+    verification_status: 'verified',
+    summary: 'Coherent architecture with a few validation gaps left to close.',
+    category_scores: {
+      code_quality: 90,
+      architecture: 86,
+      security: 82,
+      documentation: 78,
+      completeness: 84,
+    },
+    critical_issues: [
+      {
+        title: 'Unvalidated request body',
+        severity: 'medium',
+        file: 'src/file1.ts',
+        description: 'Request input is stored without schema validation.',
+        recommendation: 'Add a zod schema at the boundary.',
+      },
+    ],
+  };
+}
+
+function githubFiles(count: number): Array<{ path: string; size: number }> {
+  return Array.from({ length: count }, (_unused, index) => ({
+    path: `src/file${index + 1}.ts`,
+    size: 2000,
+  }));
+}
+
+function modelCalls(): Array<{ url: string; body: string }> {
+  return fetchCalls.filter(
+    (call) => call.url.includes('127.0.0.1') || call.url.startsWith(FALLBACK_BASE_URL)
+  );
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  fetchCalls.length = 0;
+});
+
+test('parseGithubRepoUrl accepts repos, .git suffixes, and tree branches', () => {
+  assert.deepEqual(parseGithubRepoUrl('https://github.com/owner/repo'), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: undefined,
+  });
+  assert.deepEqual(parseGithubRepoUrl('https://www.github.com/owner/repo.git'), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: undefined,
+  });
+  assert.deepEqual(parseGithubRepoUrl('https://github.com/owner/repo/tree/develop'), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: 'develop',
+  });
+  assert.deepEqual(parseGithubRepoUrl('http://github.com/owner/repo/'), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: undefined,
+  });
+  assert.deepEqual(parseGithubRepoUrl('  https://github.com/owner/repo  '), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: undefined,
+  });
+  // A trailing "tree" segment without a branch name keeps the default branch.
+  assert.deepEqual(parseGithubRepoUrl('https://github.com/owner/repo/tree'), {
+    owner: 'owner',
+    repo: 'repo',
+    branch: undefined,
+  });
+});
+
+test('parseGithubRepoUrl rejects non-GitHub hosts, bad protocols, and malformed paths', () => {
+  assert.equal(parseGithubRepoUrl('https://gitlab.com/owner/repo'), null);
+  assert.equal(parseGithubRepoUrl('ftp://github.com/owner/repo'), null);
+  assert.equal(parseGithubRepoUrl('https://github.com/owner'), null);
+  assert.equal(parseGithubRepoUrl('https://github.com'), null);
+  assert.equal(parseGithubRepoUrl('not a url'), null);
+  assert.equal(parseGithubRepoUrl(''), null);
+  assert.equal(parseGithubRepoUrl('https://github.com/own er/repo'), null);
+});
+
+test('normalizeAdaptionEvaluation clamps scores, normalizes severities, and caps issues', () => {
+  const rawIssues: Array<Record<string, unknown>> = Array.from(
+    { length: 15 },
+    (_unused, index) => ({
+      title: `Issue ${index + 1}`,
+      severity: ['error', 'warning', 'weird', 'critical'][index % 4],
+      description: `Detail ${index + 1}`,
+    })
+  );
+  rawIssues[0] = { description: 'No title or severity provided' };
+
+  const report = normalizeAdaptionEvaluation(
+    {
+      overall_score: 150,
+      category_scores: {
+        code_quality: 'not-a-number',
+        architecture: -20,
+        security: 33.6,
+        documentation: '77',
+      },
+      critical_issues: rawIssues,
+    },
+    { model: 'edge-model', githubUrl: 'https://github.com/owner/repo', filesAnalyzed: ['a.ts', 'b.ts', 'c.ts'] }
+  );
+
+  assert.equal(report.overallScore, 100);
+  assert.equal(report.verificationStatus, 'verified');
+  assert.deepEqual(report.categoryScores, {
+    code_quality: 100,
+    architecture: 0,
+    security: 34,
+    documentation: 77,
+  });
+  assert.equal(report.criticalIssues.length, 12);
+
+  assert.equal(report.criticalIssues[0].title, 'Code observation');
+  assert.equal(report.criticalIssues[0].severity, 'medium');
+  assert.equal(report.criticalIssues[1].title, 'Issue 2');
+  assert.equal(report.criticalIssues[1].severity, 'medium');
+  assert.equal(report.criticalIssues[2].severity, 'low');
+  assert.equal(report.criticalIssues[3].severity, 'critical');
+  assert.equal(report.criticalIssues[4].severity, 'high');
+
+  assert.equal(report.summary, 'Evaluated 3 file(s) with an overall score of 100/100.');
+  assert.equal(report.model, 'edge-model');
+  assert.equal(report.githubUrl, 'https://github.com/owner/repo');
+  assert.deepEqual(report.filesAnalyzed, ['a.ts', 'b.ts', 'c.ts']);
+  assert.equal(Number.isFinite(Date.parse(report.verifiedAt)), true);
+});
+
+test('normalizeAdaptionEvaluation derives the status from score bands', () => {
+  const statusFor = (score: number): string =>
+    normalizeAdaptionEvaluation({ overall_score: score }, { model: 'm', filesAnalyzed: [] })
+      .verificationStatus;
+
+  assert.equal(statusFor(100), 'verified');
+  assert.equal(statusFor(90), 'verified');
+  assert.equal(statusFor(75), 'verified');
+  assert.equal(statusFor(74), 'needs_review');
+  assert.equal(statusFor(50), 'needs_review');
+  assert.equal(statusFor(49), 'flagged');
+  assert.equal(statusFor(0), 'flagged');
+});
+
+test('normalizeAdaptionEvaluation lets an explicit status override the score band', () => {
+  const statusFor = (score: number, status: string): string =>
+    normalizeAdaptionEvaluation(
+      { overall_score: score, verification_status: status },
+      { model: 'm', filesAnalyzed: [] }
+    ).verificationStatus;
+
+  assert.equal(statusFor(10, 'pass'), 'verified');
+  assert.equal(statusFor(10, 'approved'), 'verified');
+  assert.equal(statusFor(95, 'fail'), 'flagged');
+  assert.equal(statusFor(95, 'rejected'), 'flagged');
+  assert.equal(statusFor(95, 'review'), 'needs_review');
+  assert.equal(statusFor(95, 'needs_review'), 'needs_review');
+  assert.equal(statusFor(95, '  VERIFIED  '), 'verified');
+});
+
+test('normalizeAdaptionEvaluation reads alias keys and maps issue aliases', () => {
+  const report = normalizeAdaptionEvaluation(
+    {
+      overallScore: 81,
+      categories: { architecture: 90 },
+      findings: [
+        {
+          name: 'N+1 queries',
+          level: 'warning',
+          path: 'src/db.ts',
+          details: 'Loop issues one query per row.',
+          fix: 'Batch the query with an IN clause.',
+        },
+      ],
+      verificationStatus: 'review',
+      summary: '  Solid structure with one query hotspot.  ',
+    },
+    { model: 'alias-model', filesAnalyzed: ['src/db.ts'] }
+  );
+
+  assert.equal(report.overallScore, 81);
+  assert.equal(report.verificationStatus, 'needs_review');
+  assert.equal(report.summary, 'Solid structure with one query hotspot.');
+  assert.deepEqual(report.categoryScores, { architecture: 90 });
+  assert.equal(report.criticalIssues.length, 1);
+  assert.deepEqual(report.criticalIssues[0], {
+    title: 'N+1 queries',
+    severity: 'medium',
+    file: 'src/db.ts',
+    description: 'Loop issues one query per row.',
+    recommendation: 'Batch the query with an IN clause.',
+  });
+
+  const issueAlias = normalizeAdaptionEvaluation(
+    { criticalIssues: [{ issue: 'Hardcoded API key', severity: 'severe' }] },
+    { model: 'm', filesAnalyzed: [] }
+  );
+  assert.equal(issueAlias.criticalIssues[0].title, 'Hardcoded API key');
+  assert.equal(issueAlias.criticalIssues[0].severity, 'high');
+
+  const issuesAlias = normalizeAdaptionEvaluation(
+    { issues: [{ title: 'Unused dependency' }] },
+    { model: 'm', filesAnalyzed: [] }
+  );
+  assert.equal(issuesAlias.criticalIssues[0].title, 'Unused dependency');
+  assert.equal(issuesAlias.criticalIssues[0].severity, 'medium');
+  assert.deepEqual(issuesAlias.categoryScores, {});
+  assert.equal(issuesAlias.summary, 'Evaluated 0 file(s) with an overall score of 75/100.');
+});
+
+function installRepoModelMock(options: {
+  failPrimary: boolean;
+  failFirstBatchEverywhere: boolean;
+}): void {
+  const files = githubFiles(8);
+  installFetchMock((url, init) => {
+    const body = typeof init?.body === 'string' ? init.body : '';
+    const isBatchRequest = body.includes('summarizing one batch of files');
+    const isFirstBatch = body.includes('Batch 1/2');
+
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) {
+      return jsonResponse({
+        tree: files.map((file) => ({ path: file.path, type: 'blob', size: file.size })),
+      });
+    }
+    if (url.startsWith('https://raw.githubusercontent.com/')) {
+      return new Response('x'.repeat(2000), { status: 200 });
+    }
+
+    if (url === `${PRIMARY_BASE_URL}/chat/completions`) {
+      if (options.failPrimary) {
+        return jsonResponse({ error: 'primary model unavailable' }, 503);
+      }
+      if (options.failFirstBatchEverywhere && isFirstBatch) {
+        return jsonResponse({ error: 'primary batch failed' }, 500);
+      }
+      return isBatchRequest ? chatPayload(batchPayload()) : chatPayload(finalReportPayload(88));
+    }
+
+    if (url === `${FALLBACK_BASE_URL}/responses`) {
+      if (options.failFirstBatchEverywhere && isFirstBatch) {
+        return jsonResponse({ error: 'fallback batch failed' }, 500);
+      }
+      return jsonResponse({
+        output_text: JSON.stringify(
+          isBatchRequest ? batchPayload() : finalReportPayload(72)
+        ),
+      });
+    }
+
+    return jsonResponse({ error: `unexpected request to ${url}` }, 500);
+  });
+}
+
+test('evaluateProjectWithAdaption map-reduces large repositories in batches', async () => {
+  installRepoModelMock({ failPrimary: false, failFirstBatchEverywhere: false });
+
+  const report = await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+    title: 'Peer Ledger',
+    description: 'A peer-reviewed ledger application.',
+  });
+
+  assert.equal(report.model, PRIMARY_MODEL_ID);
+  assert.equal(report.overallScore, 88);
+  assert.equal(report.verificationStatus, 'verified');
+  assert.equal(report.githubUrl, 'https://github.com/peer-org/peer-repo');
+  assert.deepEqual(report.filesAnalyzed, [
+    'src/file1.ts',
+    'src/file2.ts',
+    'src/file3.ts',
+    'src/file4.ts',
+    'src/file5.ts',
+    'src/file6.ts',
+    'src/file7.ts',
+    'src/file8.ts',
+  ]);
+
+  const calls = modelCalls();
+  assert.equal(calls.length, 3, 'two batch calls plus one synthesis call');
+  assert.equal(
+    calls.every((call) => call.url === `${PRIMARY_BASE_URL}/chat/completions`),
+    true
+  );
+  assert.equal(
+    fetchCalls.some((call) => call.url === `${PRIMARY_BASE_URL}/responses`),
+    false,
+    'a direct chat endpoint must never be probed for /responses'
+  );
+  assert.equal(
+    calls.filter((call) => call.body.includes('BATCH REVIEW SUMMARIES')).length,
+    1
+  );
+  assert.equal(calls.filter((call) => call.body.includes('Batch 1/2')).length, 1);
+  assert.equal(calls.filter((call) => call.body.includes('Batch 2/2')).length, 1);
+});
+
+test('evaluateProjectWithAdaption keeps going when one batch is unrecoverable', async () => {
+  installRepoModelMock({ failPrimary: false, failFirstBatchEverywhere: true });
+
+  const report = await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+  });
+
+  // The failed batch is replaced with a neutral summary and the synthesis still runs.
+  assert.equal(report.filesAnalyzed.length, 8);
+  assert.equal(report.overallScore, 72);
+  assert.equal(report.model, FALLBACK_MODEL_ID);
+
+  const primaryCalls = fetchCalls.filter((call) => call.url.includes('127.0.0.1'));
+  // A failed /responses call falls through to /chat/completions on the same provider,
+  // so count the provider entry point rather than every retry.
+  const fallbackEntryCalls = fetchCalls.filter(
+    (call) => call.url === `${FALLBACK_BASE_URL}/responses`
+  );
+  assert.equal(primaryCalls.length, 2, 'both batches attempted the primary endpoint');
+  assert.equal(
+    fallbackEntryCalls.length,
+    2,
+    'the failed batch retried on the fallback, and synthesis skipped the primary'
+  );
+});
+
+test('evaluateProjectWithAdaption falls back for every batch once the primary is down', async () => {
+  installRepoModelMock({ failPrimary: true, failFirstBatchEverywhere: false });
+
+  const report = await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+  });
+
+  assert.equal(report.model, FALLBACK_MODEL_ID);
+  assert.equal(report.model, 'glm-5.3-flash');
+  assert.equal(report.overallScore, 72);
+  assert.equal(report.filesAnalyzed.length, 8);
+
+  const primaryCalls = fetchCalls.filter((call) => call.url.includes('127.0.0.1'));
+  const fallbackCalls = fetchCalls.filter((call) =>
+    call.url.startsWith(FALLBACK_BASE_URL)
+  );
+  assert.equal(primaryCalls.length, 2, 'each batch tried the primary once');
+  assert.equal(
+    fallbackCalls.length,
+    3,
+    'two batches plus the synthesis continued on the fallback model'
+  );
+  for (const call of fallbackCalls) {
+    assert.match(call.body, /"model":"glm-5\.3-flash"/);
+  }
+});
+
+test('fetchGithubRepoFiles rejects non-GitHub URLs and unreachable repositories', async () => {
+  installFetchMock(() => jsonResponse({ error: 'unexpected' }, 500));
+  await assert.rejects(
+    () => fetchGithubRepoFiles('https://example.com/owner/repo'),
+    /valid public GitHub repository URL/
+  );
+
+  installFetchMock(() => jsonResponse({ error: 'Not Found' }, 404));
+  await assert.rejects(
+    () => fetchGithubRepoFiles('https://github.com/peer-org/peer-repo'),
+    /not found or is private/
+  );
+
+  installFetchMock((url) => {
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) return jsonResponse({ tree: [] });
+    return jsonResponse({ error: 'unexpected' }, 500);
+  });
+  await assert.rejects(
+    () => fetchGithubRepoFiles('https://github.com/peer-org/peer-repo'),
+    /No readable source files were found/
+  );
+
+  installFetchMock((url) => {
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) {
+      return jsonResponse({
+        tree: [{ path: 'src/app.ts', type: 'blob', size: 1200 }],
+      });
+    }
+    return jsonResponse({ error: 'raw download failed' }, 404);
+  });
+  await assert.rejects(
+    () => fetchGithubRepoFiles('https://github.com/peer-org/peer-repo'),
+    /Could not download files from the GitHub repository/
+  );
+});

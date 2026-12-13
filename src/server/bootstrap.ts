@@ -56,6 +56,11 @@ import type {
   ProjectStatus,
 } from '../utils/matching.ts';
 import type { PlanTierId } from '../services/paymentProvider.ts';
+import {
+  buildCommunityRankings,
+  canViewInstituteLeaderboard,
+  resolveGroupKindFromCategory,
+} from './credits.ts';
 
 function formatRelativeTime(date: Date): string {
   const diffMs = Date.now() - date.getTime();
@@ -905,7 +910,7 @@ export async function buildWorkspaceBootstrap(
 
     const groupKind: 'normal' | 'institute' =
       metaGroupKindMap.get(grp.id) ??
-      (grp.category === 'College' ? 'institute' : 'normal');
+      resolveGroupKindFromCategory(grp.category);
 
     const isGroupAdmin =
       grp.creatorUserId === currentUserId ||
@@ -916,30 +921,22 @@ export async function buildWorkspaceBootstrap(
       );
 
     let adminInsights: CommunityAdminInsights | null = null;
-    if (groupKind === 'institute' && isGroupAdmin) {
+    if (canViewInstituteLeaderboard({ groupKind, isGroupAdmin })) {
       const grpEvents = allCreditEvents.filter((e) => e.groupId === grp.id);
       const grpProjects = allProjects.filter((p) => metaGroupMap.get(p.id) === grp.id);
       const grpSessions = allSessions.filter((s) => metaGroupMap.get(s.id) === grp.id);
 
-      const rankings = members
-        .map((m) => {
-          const credit = creditsByUserGroup.get(m.userId)?.get(grp.id);
-          return {
-            rank: 0,
-            userId: m.userId,
-            name: m.name,
-            photoUrl: m.photoUrl,
-            role: m.role,
-            totalPoints: credit?.totalPoints ?? 0,
-            leadership: credit?.leadership ?? 0,
-            technical: credit?.technical ?? 0,
-            teaching: credit?.teaching ?? 0,
-            projectsCount: grpProjects.filter((p) => p.creatorUserId === m.userId).length,
-            sessionsHostedCount: grpSessions.filter((s) => s.hostUserId === m.userId).length,
-          };
-        })
-        .sort((a, b) => b.totalPoints - a.totalPoints)
-        .map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+      const rankings = buildCommunityRankings(
+        members.map((m) => ({
+          userId: m.userId,
+          name: m.name,
+          photoUrl: m.photoUrl,
+          role: m.role,
+          credit: creditsByUserGroup.get(m.userId)?.get(grp.id),
+          projectsCount: grpProjects.filter((p) => p.creatorUserId === m.userId).length,
+          sessionsHostedCount: grpSessions.filter((s) => s.hostUserId === m.userId).length,
+        }))
+      );
 
       const recordings = allRecordings
         .filter((r) => r.groupId === grp.id)
