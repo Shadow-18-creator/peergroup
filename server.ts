@@ -429,6 +429,11 @@ async function startServer() {
     const token = signSessionToken({ sub: userId, email, role });
     setSessionCookie(req, res, token);
 
+    // Never expose a real verification code unless a preview/test environment opts in explicitly.
+    const exposeVerificationCode =
+      process.env.ALLOW_PREVIEW_AUTH_CODES === 'true' ||
+      process.env.NODE_ENV === 'test';
+
     res.status(201).json({
       token,
       user: {
@@ -438,7 +443,9 @@ async function startServer() {
         emailVerified: false,
         onboardingCompleted: false,
       },
-      verificationCode: verificationToken.slice(0, 8).toUpperCase(),
+      ...(exposeVerificationCode
+        ? { verificationCode: verificationToken.slice(0, 8).toUpperCase() }
+        : {}),
     });
   });
 
