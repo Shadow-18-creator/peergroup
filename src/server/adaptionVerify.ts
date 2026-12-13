@@ -191,6 +191,7 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
     throw new Error('No readable source files were found in this GitHub repository.');
   }
 
+  const perFileLimit = candidates.length > 25 ? 750 : 1800;
   const fetched = await Promise.all(
     candidates.map(async (item) => {
       const filePath = item.path!;
@@ -201,7 +202,7 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
       const res = await fetch(rawUrl, { headers: { 'User-Agent': 'PeerGroup-Project-Verifier' } });
       if (!res.ok) return null;
       const text = await res.text();
-      return { path: filePath, content: text.slice(0, 1800) };
+      return { path: filePath, content: text.slice(0, perFileLimit) };
     })
   );
 
@@ -209,7 +210,7 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
   let totalChars = 0;
   for (const f of fetched) {
     if (!f) continue;
-    if (totalChars + f.content.length > 180_000) break;
+    if (totalChars + f.content.length > 70_000) break;
     files.push(f);
     totalChars += f.content.length;
   }
@@ -393,8 +394,15 @@ export function normalizeAdaptionEvaluation(
   };
 }
 
-const ADAPTION_CLOUD_BASE_URL = 'https://api.prod.adaptionlabs.ai/api/v1';
-const ADAPTION_FALLBACK_MODEL = 'glm-5.3-flash';
+const ADAPTION_CLOUD_BASE_URL = (
+  process.env.ADAPTION_FALLBACK_BASE_URL ||
+  'https://api.prod.adaptionlabs.ai/api/v1'
+)
+  .trim()
+  .replace(/\/+$/, '');
+const ADAPTION_FALLBACK_MODEL = (
+  process.env.ADAPTION_FALLBACK_MODEL_ID || 'glm-5.3-flash'
+).trim();
 
 async function callAdaptionModelOnce(params: {
   baseUrl: string;
@@ -415,6 +423,7 @@ async function callAdaptionModelOnce(params: {
     const responsesRes = await fetch(`${params.baseUrl}/responses`, {
       method: 'POST',
       headers: authHeaders,
+      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: params.model,
         input: [
@@ -434,6 +443,7 @@ async function callAdaptionModelOnce(params: {
       chatRes = await fetch(`${params.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: authHeaders,
+        signal: AbortSignal.timeout(params.isDirectChatEndpoint ? 30_000 : 45_000),
         body: JSON.stringify({
           model: params.model,
           messages: [
@@ -601,7 +611,7 @@ STRICT RULES:
   ]
 }`;
 
-  const batchCharLimit = isDirectChatEndpoint ? 9_500 : 45_000;
+  const batchCharLimit = isDirectChatEndpoint ? 11_000 : 45_000;
   const batches: Array<Array<{ path: string; content: string }>> = [];
   let currentBatch: Array<{ path: string; content: string }> = [];
   let currentChars = 0;
@@ -659,37 +669,30 @@ Return ONLY valid raw JSON (no markdown fences) with:
   ]
 }`;
 
-    const limitedBatches = batches.slice(0, 16);
-    const batchSummaries: string[] = [];
-
-    for (let i = 0; i < limitedBatches.length; i += 2) {
-      const pair = limitedBatches.slice(i, i + 2);
-      const results = await Promise.all(
-        pair.map((batch, offset) =>
-          callAdaptionModel({
-            baseUrl,
-            apiKey,
-            model,
-            isDirectChatEndpoint,
-            systemPrompt: batchSystemPrompt,
-            userPrompt: `${repoHeader}\nBatch ${i + offset + 1}/${limitedBatches.length}:\n\n${batch
-              .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
-              .join('\n\n')}`,
-            maxTokens: 500,
-            onFallbackModel: (m) => {
-              effectiveModel = m;
-            },
-          }).catch(() => ({
-            batch_score: 70,
-            strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
-            issues: [],
-          }))
-        )
-      );
-      for (const r of results) {
-        batchSummaries.push(JSON.stringify(r));
-      }
-    }
+    const limitedBatches = batches.slice(0, 6);
+    const results = await Promise.all(
+      limitedBatches.map((batch, idx) =>
+        callAdaptionModel({
+          baseUrl,
+          apiKey,
+          model,
+          isDirectChatEndpoint,
+          systemPrompt: batchSystemPrompt,
+          userPrompt: `${repoHeader}\nBatch ${idx + 1}/${limitedBatches.length}:\n\n${batch
+            .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
+            .join('\n\n')}`,
+          maxTokens: 450,
+          onFallbackModel: (m) => {
+            effectiveModel = m;
+          },
+        }).catch(() => ({
+          batch_score: 70,
+          strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
+          issues: [],
+        }))
+      )
+    );
+    const batchSummaries = results.map((r) => JSON.stringify(r));
 
     const synthesisPrompt = [
       repoHeader,
