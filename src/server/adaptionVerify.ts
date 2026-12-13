@@ -403,6 +403,13 @@ const ADAPTION_CLOUD_BASE_URL = (
 const ADAPTION_FALLBACK_MODEL = (
   process.env.ADAPTION_FALLBACK_MODEL_ID || 'glm-5.3-flash'
 ).trim();
+const ADAPTION_FALLBACK_TIMEOUT_MS = 45_000;
+
+function getPrimaryTimeoutMs(): number {
+  const raw = Number(process.env.ADAPTION_PRIMARY_TIMEOUT_MS);
+  if (!Number.isFinite(raw) || raw <= 0) return 180_000;
+  return Math.min(Math.max(Math.round(raw), 10_000), 300_000);
+}
 
 async function callAdaptionModelOnce(params: {
   baseUrl: string;
@@ -412,18 +419,21 @@ async function callAdaptionModelOnce(params: {
   systemPrompt: string;
   userPrompt: string;
   maxTokens?: number;
+  timeoutMs?: number;
 }): Promise<Record<string, unknown>> {
   const authHeaders = {
     Authorization: `Bearer ${params.apiKey}`,
     'Content-Type': 'application/json',
   };
+  const timeoutMs =
+    params.timeoutMs ?? (params.isDirectChatEndpoint ? getPrimaryTimeoutMs() : ADAPTION_FALLBACK_TIMEOUT_MS);
 
   let responsePayload: Record<string, unknown> | null = null;
   if (!params.isDirectChatEndpoint) {
     const responsesRes = await fetch(`${params.baseUrl}/responses`, {
       method: 'POST',
       headers: authHeaders,
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         model: params.model,
         input: [
@@ -443,7 +453,7 @@ async function callAdaptionModelOnce(params: {
       chatRes = await fetch(`${params.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: authHeaders,
-        signal: AbortSignal.timeout(params.isDirectChatEndpoint ? 30_000 : 45_000),
+        signal: AbortSignal.timeout(timeoutMs),
         body: JSON.stringify({
           model: params.model,
           messages: [
@@ -484,19 +494,47 @@ async function callAdaptionModel(params: {
   systemPrompt: string;
   userPrompt: string;
   maxTokens?: number;
+  primaryDeadline?: number;
+  shouldSkipPrimary?: () => boolean;
   onFallbackModel?: (fallbackModel: string) => void;
 }): Promise<Record<string, unknown>> {
+  const isAlreadyCloudFallback =
+    params.baseUrl === ADAPTION_CLOUD_BASE_URL &&
+    params.model === ADAPTION_FALLBACK_MODEL;
+
+  const remainingPrimaryMs =
+    params.primaryDeadline !== undefined
+      ? params.primaryDeadline - Date.now()
+      : getPrimaryTimeoutMs();
+
+  if (
+    !isAlreadyCloudFallback &&
+    (params.shouldSkipPrimary?.() || remainingPrimaryMs <= 0)
+  ) {
+    params.onFallbackModel?.(ADAPTION_FALLBACK_MODEL);
+    return await callAdaptionModelOnce({
+      baseUrl: ADAPTION_CLOUD_BASE_URL,
+      apiKey: params.apiKey,
+      model: ADAPTION_FALLBACK_MODEL,
+      isDirectChatEndpoint: false,
+      systemPrompt: params.systemPrompt,
+      userPrompt: params.userPrompt,
+      maxTokens: params.maxTokens,
+      timeoutMs: ADAPTION_FALLBACK_TIMEOUT_MS,
+    });
+  }
+
   try {
-    return await callAdaptionModelOnce(params);
+    return await callAdaptionModelOnce({
+      ...params,
+      timeoutMs: Math.max(remainingPrimaryMs, 1_000),
+    });
   } catch (primaryErr) {
-    const isAlreadyCloudFallback =
-      params.baseUrl === ADAPTION_CLOUD_BASE_URL &&
-      params.model === ADAPTION_FALLBACK_MODEL;
     if (isAlreadyCloudFallback) {
       throw primaryErr;
     }
     console.warn(
-      `[Adaption AI] Primary endpoint (${params.baseUrl} / ${params.model}) failed, falling back to ${ADAPTION_FALLBACK_MODEL}:`,
+      `[Adaption AI] Primary endpoint (${params.baseUrl} / ${params.model}) failed or exceeded timeout budget, falling back to ${ADAPTION_FALLBACK_MODEL}:`,
       primaryErr instanceof Error ? primaryErr.message : primaryErr
     );
     params.onFallbackModel?.(ADAPTION_FALLBACK_MODEL);
@@ -508,6 +546,7 @@ async function callAdaptionModel(params: {
       systemPrompt: params.systemPrompt,
       userPrompt: params.userPrompt,
       maxTokens: params.maxTokens,
+      timeoutMs: ADAPTION_FALLBACK_TIMEOUT_MS,
     });
   }
 }
@@ -628,6 +667,8 @@ STRICT RULES:
   if (currentBatch.length > 0) batches.push(currentBatch);
 
   let effectiveModel = model;
+  let fallbackActivated = false;
+  const primaryDeadline = Date.now() + getPrimaryTimeoutMs();
   let parsedJson: Record<string, unknown>;
 
   if (batches.length <= 1) {
@@ -647,7 +688,10 @@ STRICT RULES:
       systemPrompt,
       userPrompt,
       maxTokens: 1400,
+      primaryDeadline,
+      shouldSkipPrimary: () => fallbackActivated,
       onFallbackModel: (m) => {
+        fallbackActivated = true;
         effectiveModel = m;
       },
     });
@@ -682,7 +726,10 @@ Return ONLY valid raw JSON (no markdown fences) with:
             .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
             .join('\n\n')}`,
           maxTokens: 450,
+          primaryDeadline,
+          shouldSkipPrimary: () => fallbackActivated,
           onFallbackModel: (m) => {
+            fallbackActivated = true;
             effectiveModel = m;
           },
         }).catch(() => ({
@@ -702,7 +749,7 @@ Return ONLY valid raw JSON (no markdown fences) with:
     ]
       .filter(Boolean)
       .join('\n\n')
-      .slice(0, isDirectChatEndpoint ? 12_000 : 60_000);
+      .slice(0, isDirectChatEndpoint && !fallbackActivated ? 12_000 : 60_000);
 
     parsedJson = await callAdaptionModel({
       baseUrl,
@@ -712,7 +759,10 @@ Return ONLY valid raw JSON (no markdown fences) with:
       systemPrompt,
       userPrompt: synthesisPrompt,
       maxTokens: 1400,
+      primaryDeadline,
+      shouldSkipPrimary: () => fallbackActivated,
       onFallbackModel: (m) => {
+        fallbackActivated = true;
         effectiveModel = m;
       },
     });
