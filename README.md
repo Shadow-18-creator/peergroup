@@ -90,14 +90,22 @@ Adaption AI is designed to support three evaluation outcomes:
 - Plan-based commission: 12% (Free), 8% (Plus), 4% (Pro). Plan subscriptions carry no commission.
 - Stripe webhook signature verification runs on a raw request body mounted before `express.json()`.
 
-### Community Groups, Credits & Institute Leaderboards
-- Public and private groups across skills, interests, colleges, locations, career goals, projects, exam preparation, and study topics.
-- Group posts, pinned resources, group chat, join requests, and host/admin moderation.
-- **Institute vs. normal communities:** College-category groups (or groups explicitly flagged as `institute`) unlock an institute-only leaderboard, recording review panel, and credit ledger for that community's hosts/admins.
-- **Credit scoring:** leadership, technical, and teaching points recorded in an idempotent, source-keyed ledger.
-- **Room milestones:** 50 / 100 / 200 / 500 / 1,000 members award 12 / 25 / 50 / 100 / 200 leadership points.
-- **Project technical credits:** 0 points below a 40/100 Adaption AI score, then 10 / 15 / 30 / 50 points at 40 / 60 / 75 / 90+, awarding only the positive delta on re-evaluation.
-- **Teaching credits:** 5 base points once a hosted session has attendance, plus a 5 / 10 / 15 point bonus at 4.0 / 4.5 / 4.8 average review ratings.
+### Dual-Layer Architecture: Open Peer Network + Institute Integration
+
+PeerGroup serves both **open peer-to-peer learners** and **colleges / institutes** in one unified ecosystem:
+
+- **Open Social Layer (Global):** Anyone can sign up, match with peers worldwide, host or attend 1:1 and group sessions, book or monetize masterclasses, upload projects for Adaption AI verification, and build a universal profile with followers that persist across the platform.
+- **Three Group Tiers:**
+  1. **Public & Open to All:** Any peer can join immediately and collaborate.
+  2. **Public & Authorized Only:** Discoverable on the platform, but requires host/admin approval to join.
+  3. **College / Institute (Authorized Only):** Restricted to verified students of an institution; **each student can join only one institute-level group at a time**.
+- **Institute-Scoped Credit Engine & Admin-Only Leaderboards:**
+  - Inside an institute group, student activity is scored across three domains in an idempotent, source-keyed ledger:
+    - **Leadership credits:** room milestones at 50 / 100 / 200 / 500 / 1,000 members (12 / 25 / 50 / 100 / 200 points).
+    - **Technical credits:** Adaption AI project scores (0 points below 40/100; 10 / 15 / 30 / 50 points at 40 / 60 / 75 / 90+, awarding only positive deltas on re-evaluation).
+    - **Teaching credits:** 5 base points for hosted sessions with attendance, plus 5 / 10 / 15 bonus points at 4.0 / 4.5 / 4.8 average review ratings.
+  - **Admin-Only Rankings & Recording Oversight:** Only institute admins (faculty/coordinators) can view the internal domain-wise and overall student **leaderboards** and review **recorded community sessions** (`pending` / `approved` / `flagged`) to evaluate and reward top contributors.
+  - **Public Profile Portability:** A student's profile continues to reflect their open-platform projects, sessions, followers, and community contribution totals.
 
 ### Peer Matching, 1:1 & Group Learning
 - Reciprocal peer matching scores 0–99 (clamped to 42–98) from mutual skill swaps, shared interests, languages, session mode, availability overlap, timezone, and experience level.
