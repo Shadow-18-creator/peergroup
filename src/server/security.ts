@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
-// Initial admin emails (comma-separated env override + founding applet admin)
-const DEFAULT_ADMIN_EMAILS = ['yuvrajsinghsolankiq@gmail.com'];
+// Initial admin emails are configuration, never a hardcoded personal address:
+// ADMIN_EMAILS (comma-separated) wins, and the community default applies only
+// when ADMIN_EMAILS is unset or empty.
+const DEFAULT_ADMIN_EMAILS = ['admin@peergroup.community'];
 
 export function isInitialAdminEmail(email: string): boolean {
   const normalized = email.trim().toLowerCase();
@@ -10,8 +12,8 @@ export function isInitialAdminEmail(email: string): boolean {
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  const all = new Set([...DEFAULT_ADMIN_EMAILS, ...envAdmins]);
-  return all.has(normalized);
+  const all = envAdmins.length > 0 ? envAdmins : DEFAULT_ADMIN_EMAILS;
+  return all.includes(normalized);
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +113,13 @@ export function generateOpaqueToken(bytes = 24): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
+// ---------------------------------------------------------------------------
+// Auth Token Hashing (email verification / password reset codes at rest)
+// ---------------------------------------------------------------------------
+export function hashAuthToken(token: string): string {
+  return crypto.createHash('sha256').update(token.trim()).digest('hex');
+}
+
 export function signVerificationReport(
   userId: string,
   overallScore: number,
@@ -150,7 +159,11 @@ export function sanitizeText(value: string, maxLength = 2000): string {
 export function isSafeMediaUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
-  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/src/assets/')) {
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/src/assets/')
+  ) {
     return !trimmed.includes('..');
   }
   try {

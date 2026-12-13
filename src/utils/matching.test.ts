@@ -99,7 +99,7 @@ test('validateProjectForm enforces required project fields', () => {
     description:
       'Reusable dark-navy component tokens and keyboard-accessible primitives built with peers.',
     skillsUsedText: 'TypeScript, React, UI/UX Design',
-    coverImage: '/src/assets/images/project_design_system_1796954431270.jpg',
+    coverImage: '/assets/images/project_design_system_1796954431270.jpg',
     demoVideoUrl: '',
     githubUrl: 'https://github.com/peergroup/ui-kit',
     liveDemoUrl: 'https://ui.peergroup.community',

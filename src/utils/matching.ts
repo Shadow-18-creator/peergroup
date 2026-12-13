@@ -1,15 +1,15 @@
 import type { PeerUserProfile, SkillLevel } from './phase2';
 
 export const ASSET_RIYA_AVATAR =
-  '/src/assets/images/peer_riya_kapoor_1796954431255.jpg';
+  '/assets/images/peer_riya_kapoor_1796954431255.jpg';
 export const ASSET_PROJECT_DESIGN =
-  '/src/assets/images/project_design_system_1796954431270.jpg';
+  '/assets/images/project_design_system_1796954431270.jpg';
 export const ASSET_PROJECT_CANVAS =
-  '/src/assets/images/project_collab_canvas_1796954429468.jpg';
+  '/assets/images/project_collab_canvas_1796954429468.jpg';
 export const ASSET_PROJECT_PLANNER =
-  '/src/assets/images/project_study_planner_1796954430723.jpg';
+  '/assets/images/project_study_planner_1796954430723.jpg';
 export const ASSET_PROJECT_SYSTEMS =
-  '/src/assets/images/masterclass_react_systems_1796938603186.jpg';
+  '/assets/images/masterclass_react_systems_1796938603186.jpg';
 
 // ---------------------------------------------------------------------------
 // Peer Matching Engine
@@ -615,7 +615,7 @@ export const SEED_PROJECTS: readonly PeerProject[] = [
         projectId: 'proj-aether-ui',
         authorPeerId: 'peer-arjun',
         authorName: 'Arjun Mehta',
-        authorPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        authorPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
         kind: 'feedback',
         body: 'The keyboard focus-ring contrast across the modal surfaces is razor sharp. Shipping these tokens into my React starter tonight.',
         createdAt: '1d ago',
@@ -626,7 +626,7 @@ export const SEED_PROJECTS: readonly PeerProject[] = [
     id: 'proj-peerflow-canvas',
     creatorPeerId: 'peer-arjun',
     creatorName: 'Arjun Mehta',
-    creatorPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    creatorPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     title: 'PeerFlow — Collaborative Architecture Canvas',
     description:
       'Real-time multiplayer architecture diagramming board built over WebSockets so peer study groups can sketch APIs and databases live.',
@@ -651,7 +651,7 @@ export const SEED_PROJECTS: readonly PeerProject[] = [
         projectId: 'proj-peerflow-canvas',
         authorPeerId: 'peer-daniel',
         authorName: 'Daniel Okafor',
-        authorPhotoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        authorPhotoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
         kind: 'comment',
         body: 'Love the live cursor trails. Happy to pair on PostgreSQL snapshot persistence next weekend.',
         createdAt: '2d ago',
@@ -662,7 +662,7 @@ export const SEED_PROJECTS: readonly PeerProject[] = [
     id: 'proj-synapse-study',
     creatorPeerId: 'peer-maya',
     creatorName: 'Maya Lin',
-    creatorPhotoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    creatorPhotoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     title: 'Synapse — Spaced Repetition Study Studio',
     description:
       'Visual learning retention planner that turns peer session notes into timed review schedules with weekly streak insights.',
@@ -687,7 +687,7 @@ export const SEED_PROJECTS: readonly PeerProject[] = [
     id: 'proj-sql-visualizer',
     creatorPeerId: 'peer-daniel',
     creatorName: 'Daniel Okafor',
-    creatorPhotoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+    creatorPhotoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
     title: 'QueryLens — PostgreSQL Plan Explorer',
     description:
       'Interactive EXPLAIN ANALYZE visual debugger designed for backend peers preparing for technical interviews and database scaling.',
@@ -746,14 +746,14 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
       {
         userId: 'peer-arjun',
         name: 'Arjun Mehta',
-        photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
         role: 'moderator',
         status: 'member',
       },
       {
         userId: 'peer-maya',
         name: 'Maya Lin',
-        photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+        photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
         role: 'member',
         status: 'member',
       },
@@ -810,14 +810,14 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
       {
         userId: 'peer-daniel',
         name: 'Daniel Okafor',
-        photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
         role: 'host',
         status: 'member',
       },
       {
         userId: 'peer-arjun',
         name: 'Arjun Mehta',
-        photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
         role: 'member',
         status: 'member',
       },
@@ -826,7 +826,7 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
       {
         userId: 'peer-sofia',
         name: 'Sofia Alvarez',
-        photoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+        photoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
         role: 'member',
         status: 'pending',
       },
@@ -836,7 +836,7 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
         id: 'gp-2',
         authorPeerId: 'peer-daniel',
         authorName: 'Daniel Okafor',
-        authorPhotoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        authorPhotoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
         body: 'Saturday’s mock prompt: Design a real-time rate-limited notification fanout pipeline for 500k concurrent peers.',
         pinned: true,
         createdAt: '1d ago',
@@ -875,14 +875,14 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
       {
         userId: 'peer-sofia',
         name: 'Sofia Alvarez',
-        photoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+        photoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
         role: 'host',
         status: 'member',
       },
       {
         userId: 'peer-maya',
         name: 'Maya Lin',
-        photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+        photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
         role: 'member',
         status: 'member',
       },
@@ -893,7 +893,7 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
         id: 'gp-3',
         authorPeerId: 'peer-sofia',
         authorName: 'Sofia Alvarez',
-        authorPhotoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+        authorPhotoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
         body: 'This week’s prompt: Describe a project you recently built in 5 Spanish sentences—peers will reply with natural phrasing tips!',
         pinned: false,
         createdAt: '6h ago',
@@ -932,14 +932,14 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
       {
         userId: 'peer-arjun',
         name: 'Arjun Mehta',
-        photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
         role: 'host',
         status: 'member',
       },
       {
         userId: 'peer-daniel',
         name: 'Daniel Okafor',
-        photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
         role: 'member',
         status: 'member',
       },
@@ -950,7 +950,7 @@ export const SEED_COMMUNITY_GROUPS: readonly CommunityGroup[] = [
         id: 'gp-4',
         authorPeerId: 'peer-arjun',
         authorName: 'Arjun Mehta',
-        authorPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        authorPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
         body: 'Sunday 2-hour live mock exam walkthrough is open—drop the two hardest DP problems you want us to trace step by step.',
         pinned: false,
         createdAt: '2d ago',

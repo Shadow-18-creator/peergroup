@@ -700,7 +700,7 @@ export async function seedStarterExperienceForUser(
       senderUserId: 'peer-arjun',
       recipientUserId: userId,
       senderName: 'Arjun Mehta',
-      senderPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+      senderPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
       body: 'Welcome to PeerGroup! Feel free to drop into tonight’s JavaScript room or message me anytime to swap notes.',
     })
     .onConflictDoNothing();

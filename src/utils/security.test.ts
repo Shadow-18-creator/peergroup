@@ -4,6 +4,7 @@ import {
   MAX_UPLOAD_BYTES,
   createRateLimiter,
   generateOpaqueToken,
+  hashAuthToken,
   isInitialAdminEmail,
   isSafeMediaUrl,
   normalizeExternalProfileUrl,
@@ -29,8 +30,10 @@ test('isSafeMediaUrl allows local assets and http(s) URLs but blocks traversal a
   assert.equal(isSafeMediaUrl(''), true);
   assert.equal(isSafeMediaUrl('   '), true);
   assert.equal(isSafeMediaUrl('/uploads/avatar-123.png'), true);
+  assert.equal(isSafeMediaUrl('/assets/images/peer_riya.jpg'), true);
   assert.equal(isSafeMediaUrl('/src/assets/images/peer_riya.jpg'), true);
   assert.equal(isSafeMediaUrl('/uploads/../../etc/passwd'), false);
+  assert.equal(isSafeMediaUrl('/assets/../secrets.png'), false);
   assert.equal(isSafeMediaUrl('/src/assets/../secrets.png'), false);
   assert.equal(isSafeMediaUrl('https://cdn.example.com/photo.png'), true);
   assert.equal(isSafeMediaUrl('http://cdn.example.com/photo.png'), true);
@@ -318,7 +321,17 @@ test('isInitialAdminEmail honours ADMIN_EMAILS overrides and normalizes input', 
     assert.equal(isInitialAdminEmail('ops@example.com'), true);
     assert.equal(isInitialAdminEmail('  SECOND@example.com  '), true);
     assert.equal(isInitialAdminEmail('nobody@example.com'), false);
-    assert.equal(isInitialAdminEmail('yuvrajsinghsolankiq@gmail.com'), true);
+    // Admins come from configuration only — no hardcoded personal address.
+    assert.equal(isInitialAdminEmail('yuvrajsinghsolankiq@gmail.com'), false);
+
+    // With ADMIN_EMAILS unset (or empty) the community default applies.
+    delete process.env.ADMIN_EMAILS;
+    assert.equal(isInitialAdminEmail('Admin@PeerGroup.Community'), true);
+    assert.equal(isInitialAdminEmail('ops@example.com'), false);
+
+    process.env.ADMIN_EMAILS = '   ';
+    assert.equal(isInitialAdminEmail('admin@peergroup.community'), true);
+    assert.equal(isInitialAdminEmail('regular.peer@example.com'), false);
   } finally {
     if (previous === undefined) {
       delete process.env.ADMIN_EMAILS;
@@ -326,4 +339,13 @@ test('isInitialAdminEmail honours ADMIN_EMAILS overrides and normalizes input', 
       process.env.ADMIN_EMAILS = previous;
     }
   }
+});
+
+test('hashAuthToken returns a stable SHA-256 hex digest that never equals the token', () => {
+  const token = 'A1B2C3D4';
+  const digest = hashAuthToken(token);
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(digest, hashAuthToken('  A1B2C3D4  '));
+  assert.notEqual(digest, token);
+  assert.notEqual(digest, hashAuthToken('A1B2C3D5'));
 });

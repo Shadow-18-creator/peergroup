@@ -89,7 +89,7 @@ export const mockVideoProvider: VideoRoomProvider = {
       {
         id: 'peer-maya',
         name: 'Maya Lin',
-        photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+        photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
         isHost: false,
         micOn: false,
         cameraOn: true,
@@ -98,7 +98,7 @@ export const mockVideoProvider: VideoRoomProvider = {
       {
         id: 'peer-sofia',
         name: 'Sofia Alvarez',
-        photoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+        photoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
         isHost: false,
         micOn: true,
         cameraOn: true,
@@ -107,7 +107,7 @@ export const mockVideoProvider: VideoRoomProvider = {
       {
         id: 'peer-daniel',
         name: 'Daniel Okafor',
-        photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
         isHost: false,
         micOn: false,
         cameraOn: false,

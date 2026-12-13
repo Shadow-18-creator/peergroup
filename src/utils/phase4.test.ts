@@ -171,8 +171,19 @@ describe('Phase 4 Security, Auth, Payments & Upload Logic', () => {
   });
 
   it('recognizes initial admin email case-insensitively and rejects non-admin emails', () => {
-    assert.equal(isInitialAdminEmail('YuvrajSinghSolankiQ@gmail.com'), true);
-    assert.equal(isInitialAdminEmail('regular.peer@example.com'), false);
+    const previousAdminEmails = process.env.ADMIN_EMAILS;
+    delete process.env.ADMIN_EMAILS;
+    try {
+      assert.equal(isInitialAdminEmail('Admin@PeerGroup.Community'), true);
+      assert.equal(isInitialAdminEmail('regular.peer@example.com'), false);
+      assert.equal(isInitialAdminEmail('yuvrajsinghsolankiq@gmail.com'), false);
+    } finally {
+      if (previousAdminEmails === undefined) {
+        delete process.env.ADMIN_EMAILS;
+      } else {
+        process.env.ADMIN_EMAILS = previousAdminEmails;
+      }
+    }
   });
 
   it('generates valid ZEGOCLOUD Token04 payloads encrypted with AES-256-CBC', () => {

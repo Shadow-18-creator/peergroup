@@ -301,9 +301,9 @@ export interface AdminPeerRecord {
 // Seed Data
 // ---------------------------------------------------------------------------
 export const COVER_REACT_SYSTEMS =
-  '/src/assets/images/masterclass_react_systems_1796938603186.jpg';
+  '/assets/images/masterclass_react_systems_1796938603186.jpg';
 export const COVER_DESIGN_CRAFT =
-  '/src/assets/images/masterclass_design_craft_1796938603336.jpg';
+  '/assets/images/masterclass_design_craft_1796938603336.jpg';
 
 export const SEED_MASTERCLASSES: readonly MasterclassItem[] = [
   {
@@ -335,7 +335,7 @@ export const SEED_MASTERCLASSES: readonly MasterclassItem[] = [
     refundWindowHours: 24,
     hostPeerId: 'peer-arjun',
     hostName: 'Arjun Mehta',
-    hostPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    hostPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     hostRating: 4.9,
   },
   {
@@ -367,7 +367,7 @@ export const SEED_MASTERCLASSES: readonly MasterclassItem[] = [
     refundWindowHours: 24,
     hostPeerId: 'peer-maya',
     hostName: 'Maya Lin',
-    hostPhotoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    hostPhotoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     hostRating: 5.0,
   },
   {
@@ -399,7 +399,7 @@ export const SEED_MASTERCLASSES: readonly MasterclassItem[] = [
     refundWindowHours: 48,
     hostPeerId: 'peer-daniel',
     hostName: 'Daniel Okafor',
-    hostPhotoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+    hostPhotoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
     hostRating: 4.8,
   },
 ];
@@ -409,7 +409,7 @@ export const SEED_PRIVATE_OFFERS: readonly PrivateSessionOffer[] = [
     id: 'priv-arjun-js',
     peerId: 'peer-arjun',
     peerName: 'Arjun Mehta',
-    peerPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    peerPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     topic: 'React & TypeScript Code Review',
     bio: 'Pair directly on your repository, debug async flows, or sharpen frontend interview architecture.',
     availability: 'Tue/Thu 18:00–21:00 · Sat 09:00–12:00 PST',
@@ -421,7 +421,7 @@ export const SEED_PRIVATE_OFFERS: readonly PrivateSessionOffer[] = [
     id: 'priv-maya-figma',
     peerId: 'peer-maya',
     peerName: 'Maya Lin',
-    peerPhotoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    peerPhotoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     topic: 'Portfolio & UI Critique 1-on-1',
     bio: 'Focused feedback on visual hierarchy, typography rhythm, and interactive Figma prototypes.',
     availability: 'Mon/Wed 17:00–20:00 · Sun 13:00–16:00 PST',
@@ -433,7 +433,7 @@ export const SEED_PRIVATE_OFFERS: readonly PrivateSessionOffer[] = [
     id: 'priv-sofia-spanish',
     peerId: 'peer-sofia',
     peerName: 'Sofia Alvarez',
-    peerPhotoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+    peerPhotoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
     topic: 'Conversational Spanish & Speaking Fluency',
     bio: 'Tailored 1-on-1 conversation coaching for travel, work presentations, and natural listening.',
     availability: 'Weekdays 12:00–16:00 · Sat 10:00–14:00',
@@ -478,17 +478,17 @@ export const SEED_STUDY_ROOMS: readonly StudyRoom[] = [
       {
         id: 'peer-arjun',
         name: 'Arjun Mehta',
-        photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
       },
       {
         id: 'peer-maya',
         name: 'Maya Lin',
-        photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+        photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
       },
       {
         id: 'peer-daniel',
         name: 'Daniel Okafor',
-        photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
       },
     ],
     pendingRequests: [],
@@ -521,7 +521,7 @@ export const SEED_STUDY_ROOMS: readonly StudyRoom[] = [
       {
         id: 'peer-sofia',
         name: 'Sofia Alvarez',
-        photoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+        photoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
       },
     ],
     pendingRequests: [],
@@ -548,12 +548,12 @@ export const SEED_STUDY_ROOMS: readonly StudyRoom[] = [
       {
         id: 'peer-daniel',
         name: 'Daniel Okafor',
-        photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+        photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
       },
       {
         id: 'peer-arjun',
         name: 'Arjun Mehta',
-        photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+        photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
       },
     ],
     pendingRequests: [],
@@ -573,7 +573,7 @@ export const SEED_COMMUNITY_POSTS: readonly CommunityPost[] = [
     id: 'post-1',
     authorPeerId: 'peer-arjun',
     authorName: 'Arjun Mehta',
-    authorPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    authorPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     category: 'Programming',
     kind: 'Resource',
     title: 'My 5-step checklist for debugging async race conditions in React',
@@ -603,7 +603,7 @@ export const SEED_COMMUNITY_POSTS: readonly CommunityPost[] = [
     id: 'post-2',
     authorPeerId: 'peer-maya',
     authorName: 'Maya Lin',
-    authorPhotoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    authorPhotoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     category: 'Design',
     kind: 'Question',
     title: 'How do you keep dark-mode dashboards readable without heavy borders?',
@@ -625,7 +625,7 @@ export const SEED_COMMUNITY_POSTS: readonly CommunityPost[] = [
     id: 'post-3',
     authorPeerId: 'peer-sofia',
     authorName: 'Sofia Alvarez',
-    authorPhotoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+    authorPhotoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
     category: 'Study tips',
     kind: 'Post',
     title: 'Why teaching a 20-minute mini-circle cements a skill faster than passive videos',
@@ -903,7 +903,7 @@ export const SEED_ADMIN_PEERS: readonly AdminPeerRecord[] = [
     id: 'peer-arjun',
     name: 'Arjun Mehta',
     email: 'arjun.mehta@peergroup.community',
-    photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     verified: true,
     plan: 'Pro',
     sessionsHosted: 24,
@@ -914,7 +914,7 @@ export const SEED_ADMIN_PEERS: readonly AdminPeerRecord[] = [
     id: 'peer-maya',
     name: 'Maya Lin',
     email: 'maya.lin@peergroup.community',
-    photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     verified: true,
     plan: 'Plus',
     sessionsHosted: 15,
@@ -925,7 +925,7 @@ export const SEED_ADMIN_PEERS: readonly AdminPeerRecord[] = [
     id: 'peer-sofia',
     name: 'Sofia Alvarez',
     email: 'sofia.alvarez@peergroup.community',
-    photoUrl: '/src/assets/images/peer_sofia_alvarez_1796937482614.jpg',
+    photoUrl: '/assets/images/peer_sofia_alvarez_1796937482614.jpg',
     verified: false,
     plan: 'Plus',
     sessionsHosted: 31,
@@ -936,7 +936,7 @@ export const SEED_ADMIN_PEERS: readonly AdminPeerRecord[] = [
     id: 'peer-daniel',
     name: 'Daniel Okafor',
     email: 'daniel.okafor@peergroup.community',
-    photoUrl: '/src/assets/images/peer_daniel_okafor_1796937483974.jpg',
+    photoUrl: '/assets/images/peer_daniel_okafor_1796937483974.jpg',
     verified: false,
     plan: 'Free',
     sessionsHosted: 18,

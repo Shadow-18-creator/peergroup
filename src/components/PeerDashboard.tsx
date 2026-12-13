@@ -483,7 +483,7 @@ export function PeerDashboard({
                           topic: 'Masterclass',
                           hostPeerId: 'peer-arjun',
                           hostName: booking.hostName,
-                          hostPhotoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+                          hostPhotoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
                           isCurrentUserHost: false,
                           maxParticipants: 25,
                         })

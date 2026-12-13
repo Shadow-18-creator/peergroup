@@ -54,7 +54,7 @@ const MATCH_SPOTLIGHTS: readonly MatchSpotlight[] = [
   {
     id: 'arjun',
     peerName: 'Arjun Mehta',
-    photoUrl: '/src/assets/images/peer_arjun_mehta_1796937481174.jpg',
+    photoUrl: '/assets/images/peer_arjun_mehta_1796937481174.jpg',
     headline: 'You match with Arjun',
     youLearn: 'System Design',
     theyShare: 'TypeScript & System Architecture',
@@ -68,7 +68,7 @@ const MATCH_SPOTLIGHTS: readonly MatchSpotlight[] = [
   {
     id: 'maya',
     peerName: 'Maya Lin',
-    photoUrl: '/src/assets/images/peer_maya_lin_1796937481261.jpg',
+    photoUrl: '/assets/images/peer_maya_lin_1796937481261.jpg',
     headline: 'You match with Maya',
     youLearn: 'Design Critique',
     theyShare: 'Product Design & User Research',

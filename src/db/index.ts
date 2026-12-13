@@ -12,6 +12,16 @@ const useSsl =
     host !== 'localhost' &&
     !host.startsWith('/cloudsql/'));
 
+// TLS: an explicit CA pins and verifies the server certificate. Without one we
+// keep the Supabase pooler compatible default (encrypted, unverified) unless the
+// deployment opts into strict verification via SQL_SSL_REJECT_UNAUTHORIZED.
+const sslCa = (process.env.SQL_SSL_CA || '').trim().replace(/\\n/g, '\n');
+const sslConfig = !useSsl
+  ? false
+  : sslCa
+  ? { ca: sslCa, rejectUnauthorized: true }
+  : { rejectUnauthorized: process.env.SQL_SSL_REJECT_UNAUTHORIZED === 'true' };
+
 // Mandatory Object Method for Cloud SQL / PostgreSQL (lazy pool, zero startup probe)
 const pool = new Pool({
   host,
@@ -19,7 +29,7 @@ const pool = new Pool({
   user: process.env.SQL_USER || 'postgres',
   password: process.env.SQL_PASSWORD || '',
   database: process.env.SQL_DB_NAME || 'postgres',
-  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  ssl: sslConfig,
   max: Number(process.env.SQL_POOL_MAX) || 4,
   idleTimeoutMillis: 15000,
   connectionTimeoutMillis: 10000,

@@ -50,6 +50,7 @@ import {
 import {
   createRateLimiter,
   generateOpaqueToken,
+  hashAuthToken,
   hashPassword,
   isInitialAdminEmail,
   isSafeMediaUrl,
@@ -387,7 +388,10 @@ async function startServer() {
 
     const userId = `peer-${crypto.randomBytes(6).toString('hex')}`;
     const role: 'peer' | 'admin' = isInitialAdminEmail(email) ? 'admin' : 'peer';
+    // The emailed code is the only secret the peer sends back, so the database
+    // stores just its SHA-256 hash (see hashAuthToken).
     const verificationToken = generateOpaqueToken(16);
+    const verificationCode = verificationToken.slice(0, 8).toUpperCase();
     const prettyName = email
       .split('@')[0]
       .replace(/[._-]+/g, ' ')
@@ -401,7 +405,7 @@ async function startServer() {
       email,
       passwordHash: hashPassword(parsed.data.password),
       emailVerified: false,
-      verificationToken,
+      verificationToken: hashAuthToken(verificationCode),
       role,
       status: 'active',
       planTier: 'Free',
@@ -444,7 +448,7 @@ async function startServer() {
         onboardingCompleted: false,
       },
       ...(exposeVerificationCode
-        ? { verificationCode: verificationToken.slice(0, 8).toUpperCase() }
+        ? { verificationCode }
         : {}),
     });
   });
@@ -588,19 +592,21 @@ async function startServer() {
 
     if (req.body?.resend) {
       const fresh = generateOpaqueToken(16);
+      const freshCode = fresh.slice(0, 8).toUpperCase();
       await db
         .update(users)
-        .set({ verificationToken: fresh, updatedAt: new Date() })
+        .set({ verificationToken: hashAuthToken(freshCode), updatedAt: new Date() })
         .where(eq(users.id, dbUser.id));
       res.json({
         resent: true,
-        verificationCode: fresh.slice(0, 8).toUpperCase(),
+        verificationCode: freshCode,
       });
       return;
     }
 
-    const expectedPrefix = (dbUser.verificationToken || '').slice(0, 8).toUpperCase();
-    if (!code || (code !== expectedPrefix && code !== dbUser.verificationToken?.toUpperCase())) {
+    // Compare the SHA-256 hash of the submitted code — the plaintext is never stored.
+    const expectedHash = dbUser.verificationToken || '';
+    if (!code || !expectedHash || hashAuthToken(code) !== expectedHash) {
       res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
       return;
     }
@@ -644,7 +650,9 @@ async function startServer() {
       await db
         .update(users)
         .set({
-          resetToken: resetCode,
+          // Persist only the SHA-256 hash; the plaintext code is returned to the
+          // requester (preview-gated) and never written to the database.
+          resetToken: hashAuthToken(resetCode),
           resetTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           updatedAt: new Date(),
         })
@@ -684,10 +692,12 @@ async function startServer() {
       .where(eq(users.email, email))
       .limit(1);
 
+    // Compare the SHA-256 hash of the submitted code — the plaintext is never stored.
+    const submittedResetCode = parsed.data.code.trim().toUpperCase();
     if (
       !dbUser ||
       !dbUser.resetToken ||
-      dbUser.resetToken.toUpperCase() !== parsed.data.code.trim().toUpperCase() ||
+      dbUser.resetToken !== hashAuthToken(submittedResetCode) ||
       (dbUser.resetTokenExpiresAt && dbUser.resetTokenExpiresAt < new Date())
     ) {
       res.status(400).json({ error: 'Reset code is invalid or expired.' });
@@ -2517,7 +2527,7 @@ async function startServer() {
     const id = `proj-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const safeCover =
       d.coverImage?.trim() ||
-      '/src/assets/images/project_design_system_1796954431270.jpg';
+      '/assets/images/project_design_system_1796954431270.jpg';
     const report =
       d.aiVerificationReport && typeof d.aiVerificationReport === 'object'
         ? d.aiVerificationReport
@@ -4198,6 +4208,16 @@ ${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
         `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${APP_BASE_URL}/</loc></url></urlset>`
       );
     }
+  });
+
+  // Legacy compatibility: rows saved before the images moved to public/ still
+  // reference /src/assets/... — serve those from the public asset directory so
+  // existing avatars, covers, and gallery images never 404 in dev or production.
+  app.use((req, _res, next) => {
+    if (req.url.startsWith('/src/assets/')) {
+      req.url = req.url.replace('/src/assets/', '/assets/');
+    }
+    next();
   });
 
   // -------------------------------------------------------------------------
