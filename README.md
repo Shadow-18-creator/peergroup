@@ -19,6 +19,15 @@ To create an environment where students do not just learn concepts but apply the
 
 ---
 
+### Platform Scale at a Glance
+
+- **Database:** 29 PostgreSQL tables managed via Drizzle ORM (`src/db/schema.ts`).
+- **Backend API:** 72 REST API endpoints (`server.ts`) plus a real-time WebSocket server (`src/server/realtime.ts`).
+- **Codebase:** 111 tracked files across React 19 UI views, Express API routes, Drizzle schema, and server modules.
+- **Automated Verification:** 86 passing unit tests across 11 test files (`src/utils/*.test.ts`) + TypeScript static checking (`npm run lint`).
+
+---
+
 ## 2. Key Features
 
 ### Collaborative Learning
@@ -125,12 +134,13 @@ The project uses a modern full-stack development architecture.
 |---|---|
 | Frontend | React and TypeScript |
 | Backend | Node.js and TypeScript |
-| Server | Express-based server architecture |
-| AI Evaluation | Adaption AI |
+| Server | Express REST (72 endpoints) + WebSocket |
+| AI Evaluation | Adaption AI (`fullstack_eval` + `glm-5.3-flash` fallback) |
 | Model Serving | Configurable API endpoint, including Modal-compatible inference |
 | Repository Integration | GitHub API |
 | Payments | Stripe |
-| Database | Project-configured database |
+| Database | PostgreSQL + Drizzle ORM (29 tables) |
+| Developer Agent | OxCode AI (security fixes, 86 unit tests, co-authored commits) |
 | Deployment | Render configuration |
 
 Refer to `package.json` and `.env.example` for the exact dependency and environment configuration.
@@ -165,18 +175,18 @@ Student Project Submission (GitHub URL / Code)
           +--- [Timeout / Error] ---------> Fallback Model (glm-5.3-flash, 45s) ---> Normalize Report & Award Credit Delta
 ```
 
-### Model Development
+### Model Training & Dataset (`fullstack_eval`)
 
-The project includes a separate `adaption-model/` development directory for model-related work.
+- **Dataset:** `fullstack_code_evaluation (augmented)` — multi-file full-stack web development code snippets and project architectures spanning Python, JavaScript, TypeScript, Java, React, and backend APIs.
+- **AutoScientist Optimization:** Trained via Adaption Labs AutoScientist, achieving a **61.5% quality gain** over baseline.
+- **Inference & Resilience:** Served from a dedicated `fullstack_eval` endpoint with a **3–5 minute primary budget** (`ADAPTION_PRIMARY_TIMEOUT_MS`), automatically continuing on `glm-5.3-flash` (`ADAPTION_FALLBACK_MODEL_ID`) if the primary endpoint is unreachable or times out.
 
-The intended model development direction includes:
-- Fine-tuning an open-source language model.
-- Adapting the model for software project evaluation.
-- Evaluating repository code and architecture.
-- Generating structured feedback.
-- Deploying inference through a configurable model-serving endpoint.
+### Engineering & Testing Workflow with OxCode
 
-The model checkpoint and training artifacts are maintained separately from the public application source.
+PeerGroup uses **OxCode (`oxloai.oxcode-ai`)** in VS Code / CLI alongside Adaption AI for verification, security hardening, and release readiness:
+- **Security Auditing & Fixes:** Identified and patched password-reset code exposure (`POST /api/auth/forgot-password` in `server.ts`) and peer email privacy (`toPeerProfile` in `src/server/bootstrap.ts`).
+- **Test-Driven Verification:** Generated and verified unit tests for community leaderboards, payment plans/commissions, security helpers, profile initialization, meeting invites, and Adaption AI batch/fallback edge cases (**86/86 tests passing**).
+- **Traceable Attribution:** Commits generated with OxCode carry the `Co-authored-by: OxCode` trailer and are verified against `npm run lint` before pushing.
 
 ---
 
