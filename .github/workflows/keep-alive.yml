@@ -1,0 +1,21 @@
+name: Keep Live Site Awake
+
+on:
+  schedule:
+    # Ping every 5 minutes so Render Free does not spin down after 15m idle
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping PeerGroup health endpoint
+        run: |
+          TARGET_URL="${{ vars.KEEP_ALIVE_URL }}"
+          if [ -z "$TARGET_URL" ]; then
+            TARGET_URL="https://peergroup.onrender.com/api/health"
+          fi
+          curl -fsS --retry 2 --retry-delay 5 --max-time 30 "$TARGET_URL"
+          echo ""

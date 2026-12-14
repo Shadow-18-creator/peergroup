@@ -4240,6 +4240,28 @@ ${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PeerGroup full-stack server running on http://0.0.0.0:${PORT}`);
+
+    // Lightweight keep-alive ping against the public URL in production to reduce cold sleeps.
+    const publicAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const isPublicHttps =
+      publicAppUrl.startsWith('https://') &&
+      !publicAppUrl.includes('localhost') &&
+      !publicAppUrl.includes('127.0.0.1');
+    if (
+      process.env.NODE_ENV === 'production' &&
+      isPublicHttps &&
+      process.env.KEEP_ALIVE_ENABLED !== 'false'
+    ) {
+      const intervalMs = 10 * 60 * 1000;
+      const timer = setInterval(() => {
+        fetch(`${publicAppUrl}/api/health`, {
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => {
+          // Ignore transient network errors during keep-alive pings
+        });
+      }, intervalMs);
+      timer.unref();
+    }
   });
 }
 
