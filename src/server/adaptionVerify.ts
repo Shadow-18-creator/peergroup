@@ -108,9 +108,14 @@ function getFileExtension(filePath: string): string {
   return idx >= 0 ? filePath.slice(idx).toLowerCase() : '';
 }
 
+function isReadmeFile(filePath: string): boolean {
+  const base = filePath.toLowerCase().split('/').pop() ?? '';
+  return /^readme(\.(md|txt|rst|markdown))?$/.test(base);
+}
+
 function scoreFilePriority(filePath: string): number {
   const lower = filePath.toLowerCase();
-  if (lower === 'readme.md') return 100;
+  if (lower === 'readme.md' || isReadmeFile(lower)) return 100;
   if (lower === 'package.json' || lower === 'requirements.txt' || lower === 'pyproject.toml') {
     return 95;
   }
@@ -122,6 +127,27 @@ function scoreFilePriority(filePath: string): number {
   }
   if (lower.startsWith('src/')) return 70;
   return 50;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await worker(items[current], current);
+    }
+  };
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, concurrency), items.length) },
+    () => runWorker()
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
@@ -183,36 +209,28 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
     });
 
   const candidates = allSourcePaths
-    .filter((item) => (item.size ?? 0) <= 150_000)
-    .sort((a, b) => scoreFilePriority(b.path!) - scoreFilePriority(a.path!))
-    .slice(0, 100);
+    .sort((a, b) => scoreFilePriority(b.path!) - scoreFilePriority(a.path!));
 
   if (candidates.length === 0) {
     throw new Error('No readable source files were found in this GitHub repository.');
   }
 
-  const perFileLimit = candidates.length > 25 ? 750 : 1800;
-  const fetched = await Promise.all(
-    candidates.map(async (item) => {
-      const filePath = item.path!;
-      const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(branch)}/${filePath
-        .split('/')
-        .map(encodeURIComponent)
-        .join('/')}`;
-      const res = await fetch(rawUrl, { headers: { 'User-Agent': 'PeerGroup-Project-Verifier' } });
-      if (!res.ok) return null;
-      const text = await res.text();
-      return { path: filePath, content: text.slice(0, perFileLimit) };
-    })
-  );
+  const fetched = await mapWithConcurrency(candidates, 8, async (item) => {
+    const filePath = item.path!;
+    const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(branch)}/${filePath
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/')}`;
+    const res = await fetch(rawUrl, { headers: { 'User-Agent': 'PeerGroup-Project-Verifier' } });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return { path: filePath, content: text };
+  });
 
   const files: Array<{ path: string; content: string }> = [];
-  let totalChars = 0;
   for (const f of fetched) {
     if (!f) continue;
-    if (totalChars + f.content.length > 70_000) break;
     files.push(f);
-    totalChars += f.content.length;
   }
 
   if (files.length === 0) {
@@ -223,7 +241,7 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
     owner: parsed.owner,
     repo: parsed.repo,
     branch,
-    allPaths: allSourcePaths.map((p) => p.path!).slice(0, 200),
+    allPaths: allSourcePaths.map((p) => p.path!),
     files,
   };
 }
@@ -651,11 +669,27 @@ STRICT RULES:
 }`;
 
   const batchCharLimit = isDirectChatEndpoint ? 11_000 : 45_000;
+  // Split any oversized file into chunks so large files are processed in full without truncation
+  const chunkedEntries: Array<{ path: string; content: string }> = [];
+  for (const entry of fileEntries) {
+    if (entry.content.length <= batchCharLimit) {
+      chunkedEntries.push(entry);
+    } else {
+      const totalParts = Math.ceil(entry.content.length / batchCharLimit);
+      for (let i = 0; i < totalParts; i++) {
+        chunkedEntries.push({
+          path: `${entry.path} (part ${i + 1}/${totalParts})`,
+          content: entry.content.slice(i * batchCharLimit, (i + 1) * batchCharLimit),
+        });
+      }
+    }
+  }
+
   const batches: Array<Array<{ path: string; content: string }>> = [];
   let currentBatch: Array<{ path: string; content: string }> = [];
   let currentChars = 0;
 
-  for (const entry of fileEntries) {
+  for (const entry of chunkedEntries) {
     if (currentBatch.length > 0 && currentChars + entry.content.length > batchCharLimit) {
       batches.push(currentBatch);
       currentBatch = [];
@@ -665,6 +699,13 @@ STRICT RULES:
     currentChars += entry.content.length;
   }
   if (currentBatch.length > 0) batches.push(currentBatch);
+
+  const readmeEntries = fileEntries.filter((f) => isReadmeFile(f.path));
+  const readmeSection = readmeEntries.length
+    ? readmeEntries
+        .map((r) => `--- README: ${r.path} ---\n${r.content}`)
+        .join('\n\n')
+    : '';
 
   let effectiveModel = model;
   let fallbackActivated = false;
@@ -713,43 +754,40 @@ Return ONLY valid raw JSON (no markdown fences) with:
   ]
 }`;
 
-    const limitedBatches = batches.slice(0, 6);
-    const results = await Promise.all(
-      limitedBatches.map((batch, idx) =>
-        callAdaptionModel({
-          baseUrl,
-          apiKey,
-          model,
-          isDirectChatEndpoint,
-          systemPrompt: batchSystemPrompt,
-          userPrompt: `${repoHeader}\nBatch ${idx + 1}/${limitedBatches.length}:\n\n${batch
-            .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
-            .join('\n\n')}`,
-          maxTokens: 450,
-          primaryDeadline,
-          shouldSkipPrimary: () => fallbackActivated,
-          onFallbackModel: (m) => {
-            fallbackActivated = true;
-            effectiveModel = m;
-          },
-        }).catch(() => ({
-          batch_score: 70,
-          strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
-          issues: [],
-        }))
-      )
+    const results = await mapWithConcurrency(batches, 4, (batch, idx) =>
+      callAdaptionModel({
+        baseUrl,
+        apiKey,
+        model,
+        isDirectChatEndpoint,
+        systemPrompt: batchSystemPrompt,
+        userPrompt: `${repoHeader}\nBatch ${idx + 1}/${batches.length}:\n\n${batch
+          .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
+          .join('\n\n')}`,
+        maxTokens: 450,
+        primaryDeadline,
+        shouldSkipPrimary: () => fallbackActivated,
+        onFallbackModel: (m) => {
+          fallbackActivated = true;
+          effectiveModel = m;
+        },
+      }).catch(() => ({
+        batch_score: 70,
+        strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
+        issues: [],
+      }))
     );
     const batchSummaries = results.map((r) => JSON.stringify(r));
 
     const synthesisPrompt = [
       repoHeader,
-      allPathsManifest ? `--- COMPLETE REPOSITORY FILE TREE ---\n${allPathsManifest.slice(0, 4000)}` : '',
-      `--- BATCH REVIEW SUMMARIES (${filesAnalyzed.length} files analyzed across ${limitedBatches.length} batches) ---`,
+      allPathsManifest ? `--- COMPLETE REPOSITORY FILE TREE ---\n${allPathsManifest}` : '',
+      readmeSection,
+      `--- BATCH REVIEW SUMMARIES (${filesAnalyzed.length} files analyzed across ${batches.length} batches) ---`,
       ...batchSummaries,
     ]
       .filter(Boolean)
-      .join('\n\n')
-      .slice(0, isDirectChatEndpoint && !fallbackActivated ? 12_000 : 60_000);
+      .join('\n\n');
 
     parsedJson = await callAdaptionModel({
       baseUrl,

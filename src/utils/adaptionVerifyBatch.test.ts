@@ -463,3 +463,76 @@ test('fetchGithubRepoFiles rejects non-GitHub URLs and unreachable repositories'
     /Could not download files from the GitHub repository/
   );
 });
+
+test('fetchGithubRepoFiles and evaluateProjectWithAdaption process oversized files and full README without size caps', async () => {
+  const fullReadme = `# Peer Project\n${'Detailed documentation line.\n'.repeat(120)}END_OF_README_MARKER`;
+  const hugeFile = `export const bigData = "${'x'.repeat(160_000)}";`;
+
+  installFetchMock((url, init) => {
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) {
+      return jsonResponse({
+        tree: [
+          { path: 'README.md', type: 'blob', size: fullReadme.length },
+          { path: 'src/huge.ts', type: 'blob', size: 250_000 },
+          { path: 'src/index.ts', type: 'blob', size: 500 },
+        ],
+      });
+    }
+    if (url.endsWith('/README.md')) return new Response(fullReadme, { status: 200 });
+    if (url.endsWith('/src/huge.ts')) return new Response(hugeFile, { status: 200 });
+    if (url.endsWith('/src/index.ts')) return new Response('export const ok = true;', { status: 200 });
+    if (url.startsWith(`${PRIMARY_BASE_URL}/chat/completions`)) {
+      const body = String(init?.body || '');
+      if (body.includes('BATCH REVIEW SUMMARIES')) {
+        return jsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  overall_score: 94,
+                  verification_status: 'verified',
+                  summary: 'Full repo and README analyzed cleanly.',
+                  category_scores: {
+                    code_quality: 92,
+                    architecture: 94,
+                    security: 95,
+                    documentation: 96,
+                    completeness: 93,
+                  },
+                  critical_issues: [],
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                batch_score: 93,
+                strengths: 'Chunk analyzed cleanly.',
+                issues: [],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    return jsonResponse({ error: `unexpected ${url}` }, 500);
+  });
+
+  const report = await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+  });
+
+  assert.equal(report.overallScore, 94);
+  assert.equal(report.categoryScores.documentation, 96);
+  assert.deepEqual(report.filesAnalyzed, ['README.md', 'src/index.ts', 'src/huge.ts']);
+
+  const synthesisCall = modelCalls().find((c) => c.body.includes('BATCH REVIEW SUMMARIES'));
+  assert.ok(synthesisCall, 'synthesis call should run');
+  assert.equal(synthesisCall.body.includes('END_OF_README_MARKER'), true, 'full README must reach synthesis');
+});

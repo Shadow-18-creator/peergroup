@@ -24,7 +24,7 @@ To create an environment where students do not just learn concepts but apply the
 - **Database:** 29 PostgreSQL tables managed via Drizzle ORM (`src/db/schema.ts`).
 - **Backend API:** 72 REST API endpoints (`server.ts`) plus a real-time WebSocket server (`src/server/realtime.ts`).
 - **Codebase:** 111 tracked files across React 19 UI views, Express API routes, Drizzle schema, and server modules.
-- **Automated Verification:** 86 passing unit tests across 11 test files (`src/utils/*.test.ts`) + TypeScript static checking (`npm run lint`).
+- **Automated Verification:** 88 passing unit tests across 11 test files (`src/utils/*.test.ts`) + TypeScript static checking (`npm run lint`).
 
 ---
 
@@ -44,14 +44,15 @@ It is designed to analyze submitted GitHub repositories and generate structured 
 
 **Core evaluation capabilities:**
 - GitHub repository URL processing.
-- Source-code discovery and retrieval.
+- Full-repository source-code discovery and retrieval with **no file size or file-count limits** (processes every source file across unlimited map-reduce batches, splitting oversized files into labeled chunks).
+- Full **`README*` documentation ingestion** injected directly into the final synthesis & scoring step.
 - Code quality assessment.
 - Software architecture evaluation.
 - Security analysis.
 - Documentation assessment.
 - Project completeness evaluation.
 - Identification of potential issues.
-- Structured evaluation reports and recommendations.
+- Structured evaluation reports, category ratings (`0–100`), and recommendations.
 
 **Evaluation Categories**
 
