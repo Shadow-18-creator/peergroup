@@ -28,6 +28,8 @@ interface ParsedGithubRepo {
 const ALLOWED_EXTENSIONS = new Set([
   '.ts',
   '.tsx',
+  '.mts',
+  '.cts',
   '.js',
   '.jsx',
   '.mjs',
@@ -41,21 +43,81 @@ const ALLOWED_EXTENSIONS = new Set([
   '.cpp',
   '.c',
   '.h',
+  '.hpp',
   '.rb',
   '.php',
   '.swift',
+  '.dart',
+  '.scala',
+  '.r',
+  '.lua',
+  '.ex',
+  '.exs',
+  '.sol',
   '.sql',
+  '.prisma',
+  '.graphql',
+  '.gql',
+  '.proto',
   '.html',
   '.css',
   '.scss',
+  '.sass',
+  '.less',
+  '.vue',
+  '.svelte',
+  '.astro',
+  '.svg',
   '.json',
   '.md',
+  '.mdx',
+  '.txt',
+  '.rst',
   '.yml',
   '.yaml',
   '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.xml',
+  '.properties',
+  '.gradle',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.ps1',
+  '.bat',
+  '.cmd',
+  '.tf',
+  '.tfvars',
+  '.ipynb',
+  '.example',
+  '.sample',
+  '.template',
+  '.gitignore',
+  '.gitattributes',
+  '.dockerignore',
+  '.editorconfig',
+  '.npmrc',
+  '.nvmrc',
+  '.prettierrc',
+  '.eslintrc',
 ]);
 
-const IGNORED_PATH_PREFIXES = [
+const ALLOWED_EXTENSIONLESS_FILENAMES = new Set([
+  'dockerfile',
+  'makefile',
+  'procfile',
+  'rakefile',
+  'gemfile',
+  'readme',
+  'license',
+  'contributing',
+  'changelog',
+  'cname',
+]);
+
+const IGNORED_PATH_SEGMENTS = [
   'node_modules/',
   'dist/',
   'build/',
@@ -63,8 +125,11 @@ const IGNORED_PATH_PREFIXES = [
   '.git/',
   'vendor/',
   'venv/',
+  '.venv/',
   '__pycache__/',
   'coverage/',
+  '.turbo/',
+  '.cache/',
 ];
 
 const IGNORED_FILENAMES = new Set([
@@ -73,6 +138,10 @@ const IGNORED_FILENAMES = new Set([
   'pnpm-lock.yaml',
   'bun.lock',
   'bun.lockb',
+  'poetry.lock',
+  'cargo.lock',
+  'composer.lock',
+  'gemfile.lock',
 ]);
 
 export function parseGithubRepoUrl(rawUrl: string): ParsedGithubRepo | null {
@@ -199,13 +268,19 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
   const allSourcePaths = (treeData.tree ?? [])
     .filter((item) => {
       if (item.type !== 'blob' || !item.path) return false;
+      if (typeof item.size === 'number' && item.size > 2_000_000) return false;
       const lower = item.path.toLowerCase();
-      if (IGNORED_PATH_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+      if (
+        IGNORED_PATH_SEGMENTS.some(
+          (segment) => lower.startsWith(segment) || lower.includes(`/${segment}`)
+        )
+      ) {
         return false;
       }
       const base = lower.split('/').pop() ?? '';
       if (IGNORED_FILENAMES.has(base)) return false;
-      return ALLOWED_EXTENSIONS.has(getFileExtension(lower));
+      const ext = getFileExtension(lower);
+      return ALLOWED_EXTENSIONS.has(ext) || ALLOWED_EXTENSIONLESS_FILENAMES.has(base);
     });
 
   const candidates = allSourcePaths
@@ -215,16 +290,33 @@ export async function fetchGithubRepoFiles(githubUrl: string): Promise<{
     throw new Error('No readable source files were found in this GitHub repository.');
   }
 
-  const fetched = await mapWithConcurrency(candidates, 8, async (item) => {
+  const fetched = await mapWithConcurrency(candidates, 12, async (item) => {
     const filePath = item.path!;
     const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/${encodeURIComponent(branch)}/${filePath
       .split('/')
       .map(encodeURIComponent)
       .join('/')}`;
-    const res = await fetch(rawUrl, { headers: { 'User-Agent': 'PeerGroup-Project-Verifier' } });
-    if (!res.ok) return null;
-    const text = await res.text();
-    return { path: filePath, content: text };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(rawUrl, {
+          headers: { 'User-Agent': 'PeerGroup-Project-Verifier' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.ok) {
+          const text = await res.text();
+          return { path: filePath, content: text };
+        }
+        if (res.status !== 429 && res.status < 500) {
+          return null;
+        }
+      } catch {
+        // Retry once on transient network/timeout error
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    return null;
   });
 
   const files: Array<{ path: string; content: string }> = [];
@@ -754,7 +846,8 @@ Return ONLY valid raw JSON (no markdown fences) with:
   ]
 }`;
 
-    const results = await mapWithConcurrency(batches, 4, (batch, idx) =>
+    const batchConcurrency = isDirectChatEndpoint ? 4 : 6;
+    const results = await mapWithConcurrency(batches, batchConcurrency, (batch, idx) =>
       callAdaptionModel({
         baseUrl,
         apiKey,
@@ -779,15 +872,17 @@ Return ONLY valid raw JSON (no markdown fences) with:
     );
     const batchSummaries = results.map((r) => JSON.stringify(r));
 
+    const maxSynthesisChars = isDirectChatEndpoint && !fallbackActivated ? 22_000 : 120_000;
     const synthesisPrompt = [
       repoHeader,
-      allPathsManifest ? `--- COMPLETE REPOSITORY FILE TREE ---\n${allPathsManifest}` : '',
-      readmeSection,
+      allPathsManifest ? `--- COMPLETE REPOSITORY FILE TREE ---\n${allPathsManifest.slice(0, 8_000)}` : '',
+      readmeSection.slice(0, 6_000),
       `--- BATCH REVIEW SUMMARIES (${filesAnalyzed.length} files analyzed across ${batches.length} batches) ---`,
       ...batchSummaries,
     ]
       .filter(Boolean)
-      .join('\n\n');
+      .join('\n\n')
+      .slice(0, maxSynthesisChars);
 
     parsedJson = await callAdaptionModel({
       baseUrl,

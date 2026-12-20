@@ -536,3 +536,90 @@ test('fetchGithubRepoFiles and evaluateProjectWithAdaption process oversized fil
   assert.ok(synthesisCall, 'synthesis call should run');
   assert.equal(synthesisCall.body.includes('END_OF_README_MARKER'), true, 'full README must reach synthesis');
 });
+
+test('fetchGithubRepoFiles and evaluateProjectWithAdaption process 200+ files including config, script, and extensionless files', async () => {
+  const treeEntries: Array<{ path: string; type: string; size: number }> = [
+    { path: 'README.md', type: 'blob', size: 200 },
+    { path: 'Dockerfile', type: 'blob', size: 150 },
+    { path: 'Makefile', type: 'blob', size: 120 },
+    { path: '.env.example', type: 'blob', size: 100 },
+    { path: 'prisma/schema.prisma', type: 'blob', size: 180 },
+    { path: 'scripts/deploy.sh', type: 'blob', size: 90 },
+    { path: 'node_modules/pkg/index.js', type: 'blob', size: 50 },
+    { path: 'packages/web/node_modules/dep/index.js', type: 'blob', size: 50 },
+    { path: 'package-lock.json', type: 'blob', size: 5000 },
+  ];
+  for (let i = 1; i <= 194; i++) {
+    const ext = i % 3 === 0 ? '.vue' : i % 2 === 0 ? '.ts' : '.py';
+    treeEntries.push({ path: `src/module_${i}${ext}`, type: 'blob', size: 200 });
+  }
+
+  let transientFailures = 0;
+  installFetchMock((url, init) => {
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) return jsonResponse({ tree: treeEntries });
+    if (url.includes('raw.githubusercontent.com')) {
+      if (url.endsWith('/src/module_1.py') && transientFailures === 0) {
+        transientFailures++;
+        return new Response('temporary 503', { status: 503 });
+      }
+      return new Response(`// content for ${url.split('/').pop()}\n`.repeat(8), { status: 200 });
+    }
+    if (url.startsWith(`${PRIMARY_BASE_URL}/chat/completions`)) {
+      const body = String(init?.body || '');
+      if (body.includes('BATCH REVIEW SUMMARIES')) {
+        return jsonResponse({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  overall_score: 89,
+                  verification_status: 'verified',
+                  summary: 'All 200 source and config files analyzed.',
+                  category_scores: {
+                    code_quality: 88,
+                    architecture: 90,
+                    security: 89,
+                    documentation: 90,
+                    completeness: 88,
+                  },
+                  critical_issues: [],
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                batch_score: 89,
+                strengths: 'Batch ok.',
+                issues: [],
+              }),
+            },
+          },
+        ],
+      });
+    }
+    return jsonResponse({ error: `unexpected ${url}` }, 500);
+  });
+
+  const report = await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+  });
+
+  assert.equal(report.overallScore, 89);
+  assert.equal(report.filesAnalyzed.length, 200);
+  assert.equal(report.filesAnalyzed.includes('Dockerfile'), true);
+  assert.equal(report.filesAnalyzed.includes('Makefile'), true);
+  assert.equal(report.filesAnalyzed.includes('.env.example'), true);
+  assert.equal(report.filesAnalyzed.includes('prisma/schema.prisma'), true);
+  assert.equal(report.filesAnalyzed.includes('scripts/deploy.sh'), true);
+  assert.equal(report.filesAnalyzed.includes('src/module_1.py'), true);
+  assert.equal(report.filesAnalyzed.includes('node_modules/pkg/index.js'), false);
+  assert.equal(report.filesAnalyzed.includes('packages/web/node_modules/dep/index.js'), false);
+  assert.equal(report.filesAnalyzed.includes('package-lock.json'), false);
+});
