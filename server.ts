@@ -4106,7 +4106,13 @@ ${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
     console.log(`PeerGroup full-stack server running on http://0.0.0.0:${PORT}`);
 
     // Lightweight keep-alive ping against the public URL in production to reduce cold sleeps.
-    const publicAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const publicAppUrl = (
+      process.env.APP_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
     const isPublicHttps =
       publicAppUrl.startsWith('https://') &&
       !publicAppUrl.includes('localhost') &&
@@ -4116,10 +4122,10 @@ ${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
       isPublicHttps &&
       process.env.KEEP_ALIVE_ENABLED !== 'false'
     ) {
-      const intervalMs = 10 * 60 * 1000;
+      const intervalMs = 4 * 60 * 1000;
       const timer = setInterval(() => {
         fetch(`${publicAppUrl}/api/health`, {
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(15_000),
         }).catch(() => {
           // Ignore transient network errors during keep-alive pings
         });
