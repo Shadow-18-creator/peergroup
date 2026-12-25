@@ -6,30 +6,41 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
+concurrency:
+  group: keep-live-site-awake
+  cancel-in-progress: false
+
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Ping PeerGroup health endpoint
+      - name: Wait until PeerGroup health endpoint is awake (HTTP 200)
         run: |
           TARGET_URL="${{ vars.KEEP_ALIVE_URL }}"
           if [ -z "$TARGET_URL" ]; then
             TARGET_URL="https://peergroup.onrender.com/api/health"
           fi
 
-          for attempt in 1 2 3 4; do
+          DEADLINE=$(( $(date +%s) + 540 ))
+          ATTEMPT=0
+
+          while true; do
+            ATTEMPT=$((ATTEMPT + 1))
             BODY=$(curl -sS --max-time 90 -w "\n%{http_code}" "$TARGET_URL" || true)
             STATUS=$(printf '%s\n' "$BODY" | tail -n1)
             PAYLOAD=$(printf '%s\n' "$BODY" | sed '$d')
-            echo "Attempt $attempt -> HTTP $STATUS $PAYLOAD"
+            echo "[$(date -u +%H:%M:%S)] Attempt $ATTEMPT -> HTTP ${STATUS:-000} $PAYLOAD"
+
             if [ "$STATUS" = "200" ]; then
+              echo "Site is awake and healthy!"
               exit 0
             fi
-            if [ "$attempt" -lt 4 ]; then
-              sleep 10
-            fi
-          done
 
-          echo "Health check failed after 4 attempts (last status: $STATUS)"
-          exit 1
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Site did not return HTTP 200 within 9 minutes (last status: ${STATUS:-000})"
+              exit 1
+            fi
+
+            sleep 5
+          done
