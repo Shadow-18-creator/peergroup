@@ -119,6 +119,83 @@ export async function fetchWorkspaceBootstrap(): Promise<HydratedWorkspacePayloa
   return apiRequest<HydratedWorkspacePayload>('/api/bootstrap');
 }
 
+export interface VerifyJobSnapshot<TReport = unknown> {
+  id: string;
+  status: 'queued' | 'fetching' | 'evaluating' | 'synthesizing' | 'completed' | 'failed';
+  progress: number;
+  stage: string;
+  filesTotal?: number;
+  filesAnalyzed?: number;
+  batchesTotal?: number;
+  batchesCompleted?: number;
+  model?: string;
+  usedFallback?: boolean;
+  result?: {
+    ok: true;
+    report: TReport;
+    savedToProject: boolean;
+    pointsAwardedDelta: number;
+  };
+  error?: string;
+}
+
+export async function verifyProjectAsync<TReport = unknown>(
+  payload: {
+    projectId?: string;
+    githubUrl?: string;
+    code?: string;
+    title?: string;
+    description?: string;
+  },
+  onProgress?: (job: VerifyJobSnapshot<TReport>) => void
+): Promise<{
+  ok: true;
+  report: TReport;
+  savedToProject: boolean;
+  pointsAwardedDelta: number;
+}> {
+  const start = await apiRequest<{
+    ok: true;
+    jobId: string;
+    job: VerifyJobSnapshot<TReport>;
+  }>('/api/projects/verify/async', {
+    method: 'POST',
+    body: payload,
+  });
+
+  onProgress?.(start.job);
+
+  const deadline = Date.now() + 8 * 60 * 1000;
+  let transientErrors = 0;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const poll = await apiRequest<{ ok: true; job: VerifyJobSnapshot<TReport> }>(
+        `/api/projects/verify/jobs/${encodeURIComponent(start.jobId)}`
+      );
+      transientErrors = 0;
+      onProgress?.(poll.job);
+      if (poll.job.status === 'completed' && poll.job.result) {
+        return poll.job.result;
+      }
+      if (poll.job.status === 'failed') {
+        throw new ApiError(poll.job.error || 'AI verification failed.', 400);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        throw err;
+      }
+      transientErrors += 1;
+      if (transientErrors >= 5) {
+        throw err;
+      }
+    }
+  }
+
+  throw new ApiError('Verification timed out while waiting for the background job.', 504);
+}
+
 export function trackAnalyticsEvent(
   eventName: string,
   category = 'engagement',

@@ -663,11 +663,24 @@ async function callAdaptionModel(params: {
   }
 }
 
+export interface VerifyProgressUpdate {
+  status: 'fetching' | 'evaluating' | 'synthesizing';
+  progress: number;
+  stage: string;
+  filesTotal?: number;
+  filesAnalyzed?: number;
+  batchesTotal?: number;
+  batchesCompleted?: number;
+  model?: string;
+  usedFallback?: boolean;
+}
+
 export async function evaluateProjectWithAdaption(params: {
   githubUrl?: string;
   code?: string;
   title?: string;
   description?: string;
+  onProgress?: (update: VerifyProgressUpdate) => void;
 }): Promise<ProjectVerificationReport> {
   const apiKey = (process.env.ADAPTION_API_KEY ?? '').trim();
   if (!apiKey) {
@@ -698,6 +711,11 @@ export async function evaluateProjectWithAdaption(params: {
   }
 
   if (params.githubUrl?.trim()) {
+    params.onProgress?.({
+      status: 'fetching',
+      progress: 8,
+      stage: 'Fetching GitHub repository tree and source files…',
+    });
     const repoData = await fetchGithubRepoFiles(params.githubUrl.trim());
     repoHeader += `GitHub Repository: ${repoData.owner}/${repoData.repo} (branch: ${repoData.branch})\nTotal source files in repo: ${repoData.allPaths.length}`;
     allPathsManifest = repoData.allPaths.join('\n');
@@ -705,6 +723,13 @@ export async function evaluateProjectWithAdaption(params: {
       filesAnalyzed.push(file.path);
       fileEntries.push(file);
     }
+    params.onProgress?.({
+      status: 'fetching',
+      progress: 20,
+      stage: `Fetched ${filesAnalyzed.length} of ${repoData.allPaths.length} source file(s).`,
+      filesTotal: repoData.allPaths.length,
+      filesAnalyzed: filesAnalyzed.length,
+    });
   }
 
   if (params.code?.trim()) {
@@ -814,6 +839,16 @@ STRICT RULES:
   let parsedJson: Record<string, unknown>;
 
   if (batches.length <= 1) {
+    params.onProgress?.({
+      status: 'evaluating',
+      progress: 35,
+      stage: `Evaluating ${filesAnalyzed.length} file(s) with ${effectiveModel}…`,
+      filesAnalyzed: filesAnalyzed.length,
+      batchesTotal: 1,
+      batchesCompleted: 0,
+      model: effectiveModel,
+      usedFallback: fallbackActivated,
+    });
     const userPrompt = [
       repoHeader,
       allPathsManifest ? `--- REPOSITORY FILE TREE ---\n${allPathsManifest}` : '',
@@ -835,10 +870,17 @@ STRICT RULES:
       onFallbackModel: (m) => {
         fallbackActivated = true;
         effectiveModel = m;
+        params.onProgress?.({
+          status: 'evaluating',
+          progress: 55,
+          stage: `Switching to fallback model ${m}…`,
+          model: m,
+          usedFallback: true,
+        });
       },
     });
   } else {
-    // Map-Reduce across all batches (supports 50-80+ files even on 8K-context T4 GPUs)
+    // Map-Reduce across all batches (supports 50-200+ files even on 8K-context GPUs)
     const batchSystemPrompt = `You are a senior code reviewer summarizing one batch of files from a repository.
 Return ONLY valid raw JSON (no markdown fences) with:
 {
@@ -855,9 +897,21 @@ Return ONLY valid raw JSON (no markdown fences) with:
   ]
 }`;
 
+    let batchesCompleted = 0;
+    params.onProgress?.({
+      status: 'evaluating',
+      progress: 25,
+      stage: `Analyzing ${filesAnalyzed.length} file(s) across ${batches.length} batches…`,
+      filesAnalyzed: filesAnalyzed.length,
+      batchesTotal: batches.length,
+      batchesCompleted: 0,
+      model: effectiveModel,
+      usedFallback: fallbackActivated,
+    });
+
     const batchConcurrency = isDirectChatEndpoint ? 4 : 6;
-    const results = await mapWithConcurrency(batches, batchConcurrency, (batch, idx) =>
-      callAdaptionModel({
+    const results = await mapWithConcurrency(batches, batchConcurrency, async (batch, idx) => {
+      const res = await callAdaptionModel({
         baseUrl,
         apiKey,
         model,
@@ -877,9 +931,33 @@ Return ONLY valid raw JSON (no markdown fences) with:
         batch_score: 70,
         strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
         issues: [],
-      }))
-    );
+      }));
+      batchesCompleted += 1;
+      const pct = 25 + Math.round((batchesCompleted / batches.length) * 55);
+      params.onProgress?.({
+        status: 'evaluating',
+        progress: pct,
+        stage: `Analyzed batch ${batchesCompleted}/${batches.length} (${effectiveModel})…`,
+        filesAnalyzed: filesAnalyzed.length,
+        batchesTotal: batches.length,
+        batchesCompleted,
+        model: effectiveModel,
+        usedFallback: fallbackActivated,
+      });
+      return res;
+    });
     const batchSummaries = results.map((r) => JSON.stringify(r));
+
+    params.onProgress?.({
+      status: 'synthesizing',
+      progress: 85,
+      stage: `Synthesizing final report across ${filesAnalyzed.length} file(s) with ${effectiveModel}…`,
+      filesAnalyzed: filesAnalyzed.length,
+      batchesTotal: batches.length,
+      batchesCompleted: batches.length,
+      model: effectiveModel,
+      usedFallback: fallbackActivated,
+    });
 
     const maxSynthesisChars = isDirectChatEndpoint && !fallbackActivated ? 22_000 : 120_000;
     const synthesisPrompt = [
@@ -906,6 +984,13 @@ Return ONLY valid raw JSON (no markdown fences) with:
       onFallbackModel: (m) => {
         fallbackActivated = true;
         effectiveModel = m;
+        params.onProgress?.({
+          status: 'synthesizing',
+          progress: 90,
+          stage: `Continuing final synthesis on fallback model ${m}…`,
+          model: m,
+          usedFallback: true,
+        });
       },
     });
   }

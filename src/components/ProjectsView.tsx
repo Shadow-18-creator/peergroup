@@ -35,7 +35,11 @@ import {
   type ProjectFormInput,
   type ProjectStatus,
 } from '../utils/matching';
-import { apiRequest, uploadMediaFile } from '../services/apiClient';
+import {
+  uploadMediaFile,
+  verifyProjectAsync,
+  type VerifyJobSnapshot,
+} from '../services/apiClient';
 import type { ProjectVerificationReport } from '../server/adaptionVerify';
 import { PeerAvatar } from './PeerAvatar';
 
@@ -129,9 +133,11 @@ export function ProjectsView({
   const [verifyCode, setVerifyCode] = useState('');
   const [showCodeInput, setShowCodeInput] = useState(false);
   const [verifyingDraft, setVerifyingDraft] = useState(false);
+  const [draftVerifyJob, setDraftVerifyJob] = useState<VerifyJobSnapshot<ProjectVerificationReport> | null>(null);
   const [draftReport, setDraftReport] = useState<ProjectVerificationReport | null>(null);
   const [draftVerifyError, setDraftVerifyError] = useState<string | null>(null);
   const [verifyingProjectId, setVerifyingProjectId] = useState<string | null>(null);
+  const [projectVerifyJob, setProjectVerifyJob] = useState<VerifyJobSnapshot<ProjectVerificationReport> | null>(null);
   const [projectReports, setProjectReports] = useState<Record<string, ProjectVerificationReport>>({});
   const [projectVerifyError, setProjectVerifyError] = useState<string | null>(null);
 
@@ -257,18 +263,16 @@ export function ProjectsView({
       return;
     }
     setVerifyingDraft(true);
+    setDraftVerifyJob(null);
     try {
-      const res = await apiRequest<{ ok: boolean; report: ProjectVerificationReport }>(
-        '/api/projects/verify',
+      const res = await verifyProjectAsync<ProjectVerificationReport>(
         {
-          method: 'POST',
-          body: {
-            githubUrl: form.githubUrl.trim() || undefined,
-            code: verifyCode.trim() || undefined,
-            title: form.title.trim() || undefined,
-            description: form.description.trim() || undefined,
-          },
-        }
+          githubUrl: form.githubUrl.trim() || undefined,
+          code: verifyCode.trim() || undefined,
+          title: form.title.trim() || undefined,
+          description: form.description.trim() || undefined,
+        },
+        (job) => setDraftVerifyJob(job)
       );
       setDraftReport(res.report);
     } catch (err) {
@@ -283,18 +287,16 @@ export function ProjectsView({
   const handleVerifyExistingProject = async (project: PeerProject) => {
     setProjectVerifyError(null);
     setVerifyingProjectId(project.id);
+    setProjectVerifyJob(null);
     try {
-      const res = await apiRequest<{ ok: boolean; report: ProjectVerificationReport }>(
-        '/api/projects/verify',
+      const res = await verifyProjectAsync<ProjectVerificationReport>(
         {
-          method: 'POST',
-          body: {
-            projectId: project.id,
-            githubUrl: project.githubUrl,
-            title: project.title,
-            description: project.description,
-          },
-        }
+          projectId: project.id,
+          githubUrl: project.githubUrl,
+          title: project.title,
+          description: project.description,
+        },
+        (job) => setProjectVerifyJob(job)
       );
       setProjectReports((prev) => ({ ...prev, [project.id]: res.report }));
     } catch (err) {
@@ -759,6 +761,20 @@ export function ProjectsView({
                   className="mt-2 w-full rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 font-mono-num text-xs text-white placeholder:text-[#64748B] focus:border-[#00D9FF] focus:outline-none"
                 />
               )}
+              {verifyingDraft && draftVerifyJob && (
+                <div className="mt-2 rounded-xl border border-[#00D9FF]/25 bg-[#00D9FF]/5 p-2.5 text-[11px] text-[#BAE6FD]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>{draftVerifyJob.stage}</span>
+                    <span className="font-mono font-semibold">{draftVerifyJob.progress}%</span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-[#00D9FF] transition-all duration-300"
+                      style={{ width: `${Math.max(4, draftVerifyJob.progress)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
               {draftVerifyError && (
                 <p role="alert" className="mt-2 text-xs text-[#FDA4AF]">
                   {draftVerifyError}
@@ -1206,6 +1222,20 @@ export function ProjectsView({
             )}
 
             {/* AI Repo Verification Report */}
+            {verifyingProjectId === selectedProject.id && projectVerifyJob && (
+              <div className="rounded-xl border border-[#00D9FF]/25 bg-[#00D9FF]/5 p-3 text-xs text-[#BAE6FD]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>{projectVerifyJob.stage}</span>
+                  <span className="font-mono font-semibold">{projectVerifyJob.progress}%</span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-[#00D9FF] transition-all duration-300"
+                    style={{ width: `${Math.max(4, projectVerifyJob.progress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
             {projectVerifyError && (
               <p role="alert" className="text-xs text-[#FDA4AF]">
                 {projectVerifyError}

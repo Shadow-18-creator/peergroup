@@ -75,7 +75,11 @@ import { attachRealtimeServer } from './src/server/realtime.ts';
 import { buildWorkspaceBootstrap } from './src/server/bootstrap.ts';
 import { generateZegoToken04, getZegoServerConfig } from './src/server/zegoToken.ts';
 import { loadUploadedFile, persistUploadedFile } from './src/server/storage.ts';
-import { evaluateProjectWithAdaption } from './src/server/adaptionVerify.ts';
+import {
+  evaluateProjectWithAdaption,
+  type VerifyProgressUpdate,
+} from './src/server/adaptionVerify.ts';
+import { enqueueVerifyJob, getVerifyJob } from './src/server/verifyQueue.ts';
 import {
   awardHostedSessionBaseCredits,
   awardProjectTechnicalCredits,
@@ -2606,6 +2610,124 @@ async function startServer() {
     res.status(201).json({ ok: true, id, workspace });
   });
 
+  const verifySchema = z.object({
+    projectId: z.string().max(120).optional(),
+    githubUrl: z.string().max(400).optional(),
+    code: z.string().max(25_000).optional(),
+    title: z.string().max(140).optional(),
+    description: z.string().max(1500).optional(),
+  });
+
+  const executeProjectVerification = async (
+    authUser: { id: string; role: 'peer' | 'admin' },
+    data: z.infer<typeof verifySchema>,
+    onProgress?: (update: VerifyProgressUpdate) => void
+  ) => {
+    const { projectId, githubUrl, code, title, description } = data;
+    const report = await evaluateProjectWithAdaption({
+      githubUrl: githubUrl?.trim() || undefined,
+      code: code?.trim() || undefined,
+      title: title ? sanitizeText(title, 140) : undefined,
+      description: description ? sanitizeText(description, 1500) : undefined,
+      onProgress,
+    });
+    report.reportSignature = signVerificationReport(
+      authUser.id,
+      report.overallScore,
+      report.verifiedAt
+    );
+    let savedToProject = false;
+    let pointsAwardedDelta = 0;
+    if (projectId) {
+      const [proj] = await db
+        .select({
+          id: projects.id,
+          creatorUserId: projects.creatorUserId,
+          title: projects.title,
+        })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .limit(1);
+      const canOverwrite =
+        Boolean(proj) &&
+        (proj.creatorUserId === authUser.id || authUser.role === 'admin');
+      if (proj && canOverwrite) {
+        await db.insert(analyticsEvents).values({
+          id: `rep-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          eventName: 'project_ai_report',
+          category: 'community_meta',
+          metadata: { projectId: proj.id, report } as unknown as Record<string, string | number>,
+        });
+        savedToProject = true;
+        const metaEvs = await db
+          .select()
+          .from(analyticsEvents)
+          .where(eq(analyticsEvents.eventName, 'item_group'));
+        const projGroupId = metaEvs.find(
+          (e) => (e.metadata as Record<string, unknown>).itemId === proj.id
+        )?.metadata?.groupId;
+        const explicitKind =
+          typeof projGroupId === 'string' && projGroupId
+            ? await resolveGroupKind(projGroupId)
+            : null;
+        const creditGroupId =
+          explicitKind === 'institute'
+            ? (projGroupId as string)
+            : await getUserInstituteGroupId(proj.creatorUserId);
+        if (creditGroupId) {
+          pointsAwardedDelta = await awardProjectTechnicalCredits({
+            groupId: creditGroupId,
+            creatorUserId: proj.creatorUserId,
+            projectId: proj.id,
+            projectTitle: proj.title,
+            overallScore: report.overallScore,
+          });
+        }
+      }
+    }
+    return { ok: true as const, report, savedToProject, pointsAwardedDelta };
+  };
+
+  // Async job queue endpoint (avoids reverse-proxy 502 timeouts on large 200+ file repos)
+  app.post('/api/projects/verify/async', requireAuth, async (req, res) => {
+    const rate = writeLimiter.check(clientKey(req));
+    if (!rate.allowed) {
+      res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
+      return;
+    }
+
+    const parsed = verifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid project verification request.' });
+      return;
+    }
+    if (!parsed.data.githubUrl?.trim() && !parsed.data.code?.trim()) {
+      res.status(400).json({ error: 'Provide a GitHub repository URL or code snippet to verify.' });
+      return;
+    }
+
+    const authUser = req.authUser!;
+    const job = enqueueVerifyJob({
+      userId: authUser.id,
+      runner: (onProgress) => executeProjectVerification(authUser, parsed.data, onProgress),
+    });
+
+    res.status(202).json({ ok: true, jobId: job.id, job });
+  });
+
+  app.get('/api/projects/verify/jobs/:jobId', requireAuth, (req, res) => {
+    const job = getVerifyJob(
+      req.params.jobId,
+      req.authUser!.id,
+      req.authUser!.role === 'admin'
+    );
+    if (!job) {
+      res.status(404).json({ error: 'Verification job not found.' });
+      return;
+    }
+    res.json({ ok: true, job });
+  });
+
   app.post('/api/projects/verify', requireAuth, async (req, res) => {
     const rate = writeLimiter.check(clientKey(req));
     if (!rate.allowed) {
@@ -2613,88 +2735,20 @@ async function startServer() {
       return;
     }
 
-    const verifySchema = z.object({
-      projectId: z.string().max(120).optional(),
-      githubUrl: z.string().max(400).optional(),
-      code: z.string().max(25_000).optional(),
-      title: z.string().max(140).optional(),
-      description: z.string().max(1500).optional(),
-    });
     const parsed = verifySchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid project verification request.' });
       return;
     }
 
-    const { projectId, githubUrl, code, title, description } = parsed.data;
-    if (!githubUrl?.trim() && !code?.trim()) {
+    if (!parsed.data.githubUrl?.trim() && !parsed.data.code?.trim()) {
       res.status(400).json({ error: 'Provide a GitHub repository URL or code snippet to verify.' });
       return;
     }
 
     try {
-      const report = await evaluateProjectWithAdaption({
-        githubUrl: githubUrl?.trim() || undefined,
-        code: code?.trim() || undefined,
-        title: title ? sanitizeText(title, 140) : undefined,
-        description: description ? sanitizeText(description, 1500) : undefined,
-      });
-      report.reportSignature = signVerificationReport(
-        req.authUser!.id,
-        report.overallScore,
-        report.verifiedAt
-      );
-      let savedToProject = false;
-      let pointsAwardedDelta = 0;
-      if (projectId) {
-        const [proj] = await db
-          .select({
-            id: projects.id,
-            creatorUserId: projects.creatorUserId,
-            title: projects.title,
-          })
-          .from(projects)
-          .where(eq(projects.id, projectId))
-          .limit(1);
-        const canOverwrite =
-          Boolean(proj) &&
-          (proj.creatorUserId === req.authUser!.id ||
-            req.authUser!.role === 'admin');
-        if (proj && canOverwrite) {
-          await db.insert(analyticsEvents).values({
-            id: `rep-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-            eventName: 'project_ai_report',
-            category: 'community_meta',
-            metadata: { projectId: proj.id, report } as unknown as Record<string, string | number>,
-          });
-          savedToProject = true;
-          const metaEvs = await db
-            .select()
-            .from(analyticsEvents)
-            .where(eq(analyticsEvents.eventName, 'item_group'));
-          const projGroupId = metaEvs.find(
-            (e) => (e.metadata as Record<string, unknown>).itemId === proj.id
-          )?.metadata?.groupId;
-          const explicitKind =
-            typeof projGroupId === 'string' && projGroupId
-              ? await resolveGroupKind(projGroupId)
-              : null;
-          const creditGroupId =
-            explicitKind === 'institute'
-              ? (projGroupId as string)
-              : await getUserInstituteGroupId(proj.creatorUserId);
-          if (creditGroupId) {
-            pointsAwardedDelta = await awardProjectTechnicalCredits({
-              groupId: creditGroupId,
-              creatorUserId: proj.creatorUserId,
-              projectId: proj.id,
-              projectTitle: proj.title,
-              overallScore: report.overallScore,
-            });
-          }
-        }
-      }
-      res.json({ ok: true, report, savedToProject, pointsAwardedDelta });
+      const result = await executeProjectVerification(req.authUser!, parsed.data);
+      res.json(result);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unable to verify project with Adaption AI.';
@@ -2788,101 +2842,6 @@ async function startServer() {
     res.status(201).json({ ok: true, id, workspace });
   });
 
-  app.post('/api/projects/verify', requireAuth, async (req, res) => {
-    const rate = writeLimiter.check(clientKey(req));
-    if (!rate.allowed) {
-      res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
-      return;
-    }
-
-    const verifySchema = z.object({
-      projectId: z.string().max(120).optional(),
-      githubUrl: z.string().max(400).optional(),
-      code: z.string().max(25_000).optional(),
-      title: z.string().max(140).optional(),
-      description: z.string().max(1500).optional(),
-    });
-    const parsed = verifySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid project verification request.' });
-      return;
-    }
-
-    const { projectId, githubUrl, code, title, description } = parsed.data;
-    if (!githubUrl?.trim() && !code?.trim()) {
-      res.status(400).json({ error: 'Provide a GitHub repository URL or code snippet to verify.' });
-      return;
-    }
-
-    try {
-      const report = await evaluateProjectWithAdaption({
-        githubUrl: githubUrl?.trim() || undefined,
-        code: code?.trim() || undefined,
-        title: title ? sanitizeText(title, 140) : undefined,
-        description: description ? sanitizeText(description, 1500) : undefined,
-      });
-      report.reportSignature = signVerificationReport(
-        req.authUser!.id,
-        report.overallScore,
-        report.verifiedAt
-      );
-      let savedToProject = false;
-      let pointsAwardedDelta = 0;
-      if (projectId) {
-        const [proj] = await db
-          .select({
-            id: projects.id,
-            creatorUserId: projects.creatorUserId,
-            title: projects.title,
-          })
-          .from(projects)
-          .where(eq(projects.id, projectId))
-          .limit(1);
-        const canOverwrite =
-          Boolean(proj) &&
-          (proj.creatorUserId === req.authUser!.id ||
-            req.authUser!.role === 'admin');
-        if (proj && canOverwrite) {
-          await db.insert(analyticsEvents).values({
-            id: `rep-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-            eventName: 'project_ai_report',
-            category: 'community_meta',
-            metadata: { projectId: proj.id, report } as unknown as Record<string, string | number>,
-          });
-          savedToProject = true;
-          const metaEvs = await db
-            .select()
-            .from(analyticsEvents)
-            .where(eq(analyticsEvents.eventName, 'item_group'));
-          const projGroupId = metaEvs.find(
-            (e) => (e.metadata as Record<string, unknown>).itemId === proj.id
-          )?.metadata?.groupId;
-          const explicitKind =
-            typeof projGroupId === 'string' && projGroupId
-              ? await resolveGroupKind(projGroupId)
-              : null;
-          const creditGroupId =
-            explicitKind === 'institute'
-              ? (projGroupId as string)
-              : await getUserInstituteGroupId(proj.creatorUserId);
-          if (creditGroupId) {
-            pointsAwardedDelta = await awardProjectTechnicalCredits({
-              groupId: creditGroupId,
-              creatorUserId: proj.creatorUserId,
-              projectId: proj.id,
-              projectTitle: proj.title,
-              overallScore: report.overallScore,
-            });
-          }
-        }
-      }
-      res.json({ ok: true, report, savedToProject, pointsAwardedDelta });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to verify project with Adaption AI.';
-      res.status(400).json({ error: message });
-    }
-  });
 
   // -------------------------------------------------------------------------
   // 10C. Community Groups Routes
@@ -2962,101 +2921,6 @@ async function startServer() {
     res.status(201).json({ ok: true, id, workspace });
   });
 
-  app.post('/api/projects/verify', requireAuth, async (req, res) => {
-    const rate = writeLimiter.check(clientKey(req));
-    if (!rate.allowed) {
-      res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
-      return;
-    }
-
-    const verifySchema = z.object({
-      projectId: z.string().max(120).optional(),
-      githubUrl: z.string().max(400).optional(),
-      code: z.string().max(25_000).optional(),
-      title: z.string().max(140).optional(),
-      description: z.string().max(1500).optional(),
-    });
-    const parsed = verifySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid project verification request.' });
-      return;
-    }
-
-    const { projectId, githubUrl, code, title, description } = parsed.data;
-    if (!githubUrl?.trim() && !code?.trim()) {
-      res.status(400).json({ error: 'Provide a GitHub repository URL or code snippet to verify.' });
-      return;
-    }
-
-    try {
-      const report = await evaluateProjectWithAdaption({
-        githubUrl: githubUrl?.trim() || undefined,
-        code: code?.trim() || undefined,
-        title: title ? sanitizeText(title, 140) : undefined,
-        description: description ? sanitizeText(description, 1500) : undefined,
-      });
-      report.reportSignature = signVerificationReport(
-        req.authUser!.id,
-        report.overallScore,
-        report.verifiedAt
-      );
-      let savedToProject = false;
-      let pointsAwardedDelta = 0;
-      if (projectId) {
-        const [proj] = await db
-          .select({
-            id: projects.id,
-            creatorUserId: projects.creatorUserId,
-            title: projects.title,
-          })
-          .from(projects)
-          .where(eq(projects.id, projectId))
-          .limit(1);
-        const canOverwrite =
-          Boolean(proj) &&
-          (proj.creatorUserId === req.authUser!.id ||
-            req.authUser!.role === 'admin');
-        if (proj && canOverwrite) {
-          await db.insert(analyticsEvents).values({
-            id: `rep-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
-            eventName: 'project_ai_report',
-            category: 'community_meta',
-            metadata: { projectId: proj.id, report } as unknown as Record<string, string | number>,
-          });
-          savedToProject = true;
-          const metaEvs = await db
-            .select()
-            .from(analyticsEvents)
-            .where(eq(analyticsEvents.eventName, 'item_group'));
-          const projGroupId = metaEvs.find(
-            (e) => (e.metadata as Record<string, unknown>).itemId === proj.id
-          )?.metadata?.groupId;
-          const explicitKind =
-            typeof projGroupId === 'string' && projGroupId
-              ? await resolveGroupKind(projGroupId)
-              : null;
-          const creditGroupId =
-            explicitKind === 'institute'
-              ? (projGroupId as string)
-              : await getUserInstituteGroupId(proj.creatorUserId);
-          if (creditGroupId) {
-            pointsAwardedDelta = await awardProjectTechnicalCredits({
-              groupId: creditGroupId,
-              creatorUserId: proj.creatorUserId,
-              projectId: proj.id,
-              projectTitle: proj.title,
-              overallScore: report.overallScore,
-            });
-          }
-        }
-      }
-      res.json({ ok: true, report, savedToProject, pointsAwardedDelta });
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to verify project with Adaption AI.';
-      res.status(400).json({ error: message });
-    }
-  });
 
   app.post('/api/groups/:id/join', requireAuth, async (req, res) => {
     const uid = req.authUser!.id;

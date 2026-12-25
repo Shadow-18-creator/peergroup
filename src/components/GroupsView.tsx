@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../services/apiClient';
+import { verifyProjectAsync, type VerifyJobSnapshot } from '../services/apiClient';
 import type { ProjectVerificationReport } from '../server/adaptionVerify';
 import type { PeerSession, PeerUserProfile } from '../utils/phase2';
 import {
@@ -152,6 +152,7 @@ export function GroupsView({
   const [projJourney, setProjJourney] = useState('');
   const [projReport, setProjReport] = useState<ProjectVerificationReport | null>(null);
   const [verifyingProj, setVerifyingProj] = useState(false);
+  const [projVerifyJob, setProjVerifyJob] = useState<VerifyJobSnapshot<ProjectVerificationReport> | null>(null);
   const [projError, setProjError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
 
@@ -920,18 +921,16 @@ export function GroupsView({
                     onClick={async () => {
                       setProjError(null);
                       setVerifyingProj(true);
+                      setProjVerifyJob(null);
                       try {
-                        const res = await apiRequest<{
-                          ok: boolean;
-                          report: ProjectVerificationReport;
-                        }>('/api/projects/verify', {
-                          method: 'POST',
-                          body: {
+                        const res = await verifyProjectAsync<ProjectVerificationReport>(
+                          {
                             githubUrl: projGithub.trim(),
                             title: projTitle.trim() || undefined,
                             description: projDesc.trim() || undefined,
                           },
-                        });
+                          (job) => setProjVerifyJob(job)
+                        );
                         setProjReport(res.report);
                       } catch (err) {
                         setProjError(err instanceof Error ? err.message : 'AI verification failed.');
@@ -946,9 +945,27 @@ export function GroupsView({
                     ) : (
                       <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    <span>{verifyingProj ? 'Verifying…' : 'Verify with Adaption AI'}</span>
+                    <span>
+                      {verifyingProj
+                        ? `${projVerifyJob?.progress ?? 5}% · Verifying…`
+                        : 'Verify with Adaption AI'}
+                    </span>
                   </button>
                 </div>
+                {verifyingProj && projVerifyJob && (
+                  <div className="rounded-xl border border-[#00D9FF]/25 bg-[#00D9FF]/5 p-2.5 text-[11px] text-[#BAE6FD]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{projVerifyJob.stage}</span>
+                      <span className="font-mono font-semibold">{projVerifyJob.progress}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-[#00D9FF] transition-all duration-300"
+                        style={{ width: `${Math.max(4, projVerifyJob.progress)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   required
