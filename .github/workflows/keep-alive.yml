@@ -9,7 +9,7 @@ on:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - name: Ping PeerGroup health endpoint
         run: |
@@ -17,5 +17,19 @@ jobs:
           if [ -z "$TARGET_URL" ]; then
             TARGET_URL="https://peergroup.onrender.com/api/health"
           fi
-          curl -fsS --retry 2 --retry-delay 5 --max-time 30 "$TARGET_URL"
-          echo ""
+
+          for attempt in 1 2 3 4; do
+            BODY=$(curl -sS --max-time 90 -w "\n%{http_code}" "$TARGET_URL" || true)
+            STATUS=$(printf '%s\n' "$BODY" | tail -n1)
+            PAYLOAD=$(printf '%s\n' "$BODY" | sed '$d')
+            echo "Attempt $attempt -> HTTP $STATUS $PAYLOAD"
+            if [ "$STATUS" = "200" ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              sleep 10
+            fi
+          done
+
+          echo "Health check failed after 4 attempts (last status: $STATUS)"
+          exit 1
