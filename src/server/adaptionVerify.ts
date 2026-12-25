@@ -517,8 +517,10 @@ const ADAPTION_FALLBACK_TIMEOUT_MS = 45_000;
 
 function getPrimaryTimeoutMs(): number {
   const raw = Number(process.env.ADAPTION_PRIMARY_TIMEOUT_MS);
-  if (!Number.isFinite(raw) || raw <= 0) return 180_000;
-  return Math.min(Math.max(Math.round(raw), 10_000), 300_000);
+  const defaultMs = process.env.RENDER ? 55_000 : 180_000;
+  const maxMs = process.env.RENDER ? 65_000 : 300_000;
+  if (!Number.isFinite(raw) || raw <= 0) return defaultMs;
+  return Math.min(Math.max(Math.round(raw), 10_000), maxMs);
 }
 
 async function callAdaptionModelOnce(params: {
@@ -760,7 +762,14 @@ STRICT RULES:
   ]
 }`;
 
-  const batchCharLimit = isDirectChatEndpoint ? 11_000 : 45_000;
+  const baseBatchCharLimit = isDirectChatEndpoint ? 11_000 : 45_000;
+  const totalContentChars = fileEntries.reduce((sum, e) => sum + e.content.length, 0);
+  // Keep total batch count bounded (<= 12) so 200+ file repos complete well within hosting proxy timeouts
+  const maxBatches = 12;
+  const batchCharLimit =
+    totalContentChars > baseBatchCharLimit * maxBatches
+      ? Math.min(60_000, Math.ceil(totalContentChars / maxBatches))
+      : baseBatchCharLimit;
   // Split any oversized file into chunks so large files are processed in full without truncation
   const chunkedEntries: Array<{ path: string; content: string }> = [];
   for (const entry of fileEntries) {

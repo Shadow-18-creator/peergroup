@@ -68,10 +68,13 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    const errMsg =
+    let errMsg =
       typeof json.error === 'string'
         ? json.error
         : `Request failed (${res.status})`;
+    if (errMsg.trimStart().startsWith('<')) {
+      errMsg = `Server gateway error (HTTP ${res.status}): the request timed out or the server is restarting. Please retry in a few seconds.`;
+    }
     throw new ApiError(errMsg, res.status);
   }
 
