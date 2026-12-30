@@ -4034,42 +4034,99 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // 14. Dynamic SEO (robots.txt & sitemap.xml)
   // -------------------------------------------------------------------------
-  app.get('/robots.txt', (_req, res) => {
-    res.type('text/plain').send(
-      [
-        'User-agent: *',
-        'Allow: /',
-        'Disallow: /api/',
-        `Sitemap: ${APP_BASE_URL}/sitemap.xml`,
-      ].join('\n')
-    );
+  const getSeoBaseUrl = (req: express.Request): string => {
+    const envBase = (
+      process.env.APP_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (envBase && !envBase.includes('localhost') && !envBase.includes('127.0.0.1')) {
+      return envBase;
+    }
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim();
+    return host ? `${proto}://${host}` : APP_BASE_URL;
+  };
+
+  const escapeXml = (val: string): string =>
+    val
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+
+  app.get('/robots.txt', (req, res) => {
+    const baseUrl = getSeoBaseUrl(req);
+    res
+      .type('text/plain')
+      .set('Cache-Control', 'public, max-age=3600')
+      .send(
+        [
+          'User-agent: *',
+          'Allow: /',
+          'Disallow: /api/',
+          'Disallow: /uploads/',
+          `Sitemap: ${baseUrl}/sitemap.xml`,
+        ].join('\n')
+      );
   });
 
-  app.get('/sitemap.xml', async (_req, res) => {
+  app.get('/sitemap.xml', async (req, res) => {
+    const baseUrl = getSeoBaseUrl(req);
+    const today = new Date().toISOString().slice(0, 10);
     try {
       await ensureDatabaseSeeded();
-      const [publicMcs, publicPeers] = await Promise.all([
+      const [publicMcs, publicPeers, publicProjects] = await Promise.all([
         db
           .select({ id: masterclasses.id })
           .from(masterclasses)
           .where(eq(masterclasses.approvalStatus, 'approved')),
         db.select({ id: users.id }).from(users).where(eq(users.status, 'active')),
+        db.select({ id: projects.id }).from(projects),
       ]);
 
-      const urls = [
-        `${APP_BASE_URL}/`,
-        ...publicMcs.map((m) => `${APP_BASE_URL}/?masterclass=${encodeURIComponent(m.id)}`),
-        ...publicPeers.slice(0, 50).map((p) => `${APP_BASE_URL}/?peer=${encodeURIComponent(p.id)}`),
+      const entries: Array<{ loc: string; changefreq: string; priority: string }> = [
+        { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
+        ...publicMcs.slice(0, 100).map((m) => ({
+          loc: `${baseUrl}/?masterclass=${encodeURIComponent(m.id)}`,
+          changefreq: 'weekly',
+          priority: '0.8',
+        })),
+        ...publicProjects.slice(0, 100).map((pr) => ({
+          loc: `${baseUrl}/?project=${encodeURIComponent(pr.id)}`,
+          changefreq: 'weekly',
+          priority: '0.7',
+        })),
+        ...publicPeers.slice(0, 50).map((p) => ({
+          loc: `${baseUrl}/?peer=${encodeURIComponent(p.id)}`,
+          changefreq: 'weekly',
+          priority: '0.6',
+        })),
       ];
 
       const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `  <url><loc>${u}</loc></url>`).join('\n')}
+${entries
+  .map(
+    (e) =>
+      `  <url>\n    <loc>${escapeXml(e.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${e.changefreq}</changefreq>\n    <priority>${e.priority}</priority>\n  </url>`
+  )
+  .join('\n')}
 </urlset>`;
-      res.type('application/xml').send(xml);
+      res
+        .type('application/xml')
+        .set('Cache-Control', 'public, max-age=3600')
+        .send(xml);
     } catch {
       res.type('application/xml').send(
-        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${APP_BASE_URL}/</loc></url></urlset>`
+        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeXml(baseUrl)}/</loc><lastmod>${today}</lastmod></url></urlset>`
       );
     }
   });

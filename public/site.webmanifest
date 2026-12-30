@@ -1,0 +1,16 @@
+{
+  "name": "PeerGroup",
+  "short_name": "PeerGroup",
+  "description": "Peer-to-peer learning platform with reciprocal matching, live video study rooms, college institute leaderboards, and Adaption AI project verification.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#030712",
+  "theme_color": "#030712",
+  "icons": [
+    {
+      "src": "/assets/aistudio/image_14f35f64.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
