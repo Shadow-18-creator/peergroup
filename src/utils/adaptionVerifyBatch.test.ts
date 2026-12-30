@@ -16,6 +16,7 @@ process.env.ADAPTION_FALLBACK_MODEL_ID = FALLBACK_MODEL_ID;
 process.env.ADAPTION_FALLBACK_BASE_URL = FALLBACK_BASE_URL;
 
 const {
+  clearBatchSummaryCacheForTest,
   evaluateProjectWithAdaption,
   fetchGithubRepoFiles,
   normalizeAdaptionEvaluation,
@@ -109,6 +110,7 @@ function modelCalls(): Array<{ url: string; body: string }> {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   fetchCalls.length = 0;
+  clearBatchSummaryCacheForTest();
 });
 
 test('parseGithubRepoUrl accepts repos, .git suffixes, and tree branches', () => {
@@ -622,4 +624,55 @@ test('fetchGithubRepoFiles and evaluateProjectWithAdaption process 200+ files in
   assert.equal(report.filesAnalyzed.includes('node_modules/pkg/index.js'), false);
   assert.equal(report.filesAnalyzed.includes('packages/web/node_modules/dep/index.js'), false);
   assert.equal(report.filesAnalyzed.includes('package-lock.json'), false);
+});
+
+test('evaluateProjectWithAdaption reuses cached batch summaries for unchanged files and re-evaluates changed batches', async () => {
+  const bigA = `export const a = "${'A'.repeat(7_000)}";`;
+  let bigB = `export const b = "${'B'.repeat(7_000)}";`;
+
+  installFetchMock((url, init) => {
+    if (url === REPO_API_URL) return jsonResponse({ default_branch: 'main' });
+    if (url === TREE_API_URL) {
+      return jsonResponse({
+        tree: [
+          { path: 'src/a.ts', type: 'blob', size: bigA.length },
+          { path: 'src/b.ts', type: 'blob', size: bigB.length },
+        ],
+      });
+    }
+    if (url.endsWith('/src/a.ts')) return new Response(bigA, { status: 200 });
+    if (url.endsWith('/src/b.ts')) return new Response(bigB, { status: 200 });
+    if (url.startsWith(`${PRIMARY_BASE_URL}/chat/completions`)) {
+      const body = String(init?.body || '');
+      if (body.includes('BATCH REVIEW SUMMARIES')) {
+        return chatPayload(finalReportPayload());
+      }
+      return chatPayload(batchPayload());
+    }
+    return jsonResponse({ error: `unexpected ${url}` }, 500);
+  });
+
+  // Run 1: both batches + synthesis = 3 model calls
+  await evaluateProjectWithAdaption({ githubUrl: 'https://github.com/peer-org/peer-repo' });
+  const run1BatchCalls = modelCalls().filter((c) => !c.body.includes('BATCH REVIEW SUMMARIES'));
+  assert.equal(run1BatchCalls.length, 2);
+
+  // Run 2: unchanged files -> 0 batch model calls, only synthesis
+  fetchCalls.length = 0;
+  const stages: string[] = [];
+  await evaluateProjectWithAdaption({
+    githubUrl: 'https://github.com/peer-org/peer-repo',
+    onProgress: (u) => stages.push(u.stage),
+  });
+  const run2BatchCalls = modelCalls().filter((c) => !c.body.includes('BATCH REVIEW SUMMARIES'));
+  assert.equal(run2BatchCalls.length, 0);
+  assert.ok(stages.some((s) => s.includes('cached')));
+
+  // Run 3: only src/b.ts changes -> exactly 1 batch model call (src/a.ts stays cached)
+  fetchCalls.length = 0;
+  bigB = `export const b = "${'C'.repeat(7_000)}";`;
+  await evaluateProjectWithAdaption({ githubUrl: 'https://github.com/peer-org/peer-repo' });
+  const run3BatchCalls = modelCalls().filter((c) => !c.body.includes('BATCH REVIEW SUMMARIES'));
+  assert.equal(run3BatchCalls.length, 1);
+  assert.equal(run3BatchCalls[0].body.includes('src/b.ts'), true);
 });

@@ -24,7 +24,7 @@ To create an environment where students do not just learn concepts but apply the
 - **Database:** 29 PostgreSQL tables managed via Drizzle ORM (`src/db/schema.ts`).
 - **Backend API:** 72 REST API endpoints (`server.ts`) plus a real-time WebSocket server (`src/server/realtime.ts`).
 - **Codebase:** 111 tracked files across React 19 UI views, Express API routes, Drizzle schema, and server modules.
-- **Automated Verification:** 88 passing unit tests across 11 test files (`src/utils/*.test.ts`) + TypeScript static checking (`npm run lint`).
+- **Automated Verification:** 93 passing unit tests across 14 test files (`src/utils/*.test.ts`) + TypeScript static checking (`npm run lint`) + Vite production build (`npm run build`).
 
 ---
 
@@ -144,13 +144,13 @@ The project uses a modern full-stack development architecture.
 | Frontend | React and TypeScript |
 | Backend | Node.js and TypeScript |
 | Server | Express REST (72 endpoints) + WebSocket |
-| AI Evaluation | Adaption AI (`fullstack_eval` + `glm-5.3-flash` fallback) |
-| Model Serving | Configurable API endpoint, including Modal-compatible inference |
-| Repository Integration | GitHub API |
+| AI Evaluation | Adaption AI (`fullstack_eval` + `glm-5.3-flash` fallback, async job queue & SHA-256 batch cache) |
+| Model Serving | Configurable API endpoint, including Modal vLLM (FP8/AWQ + prefix caching) |
+| Repository Integration | GitHub API (200+ source/config/script files with retry) |
 | Payments | Stripe |
 | Database | PostgreSQL + Drizzle ORM (29 tables) |
-| Developer Agent | OxCode AI (security fixes, 86 unit tests, co-authored commits) |
-| Deployment | Render configuration |
+| Developer Agent | OxCode AI (security fixes, automated unit tests, co-authored commits) |
+| Deployment & Uptime | Render + UptimeRobot 5m monitor + `RENDER_EXTERNAL_URL` 4m self-ping + GitHub Actions keep-alive |
 
 Refer to `package.json` and `.env.example` for the exact dependency and environment configuration.
 
@@ -162,11 +162,12 @@ Adaption AI is intended to connect repository analysis with AI-powered assessmen
 
 ### Evaluation Workflow
 
-1. A student submits a GitHub repository URL or code snippet.
-2. The backend validates the GitHub URL (`parseGithubRepoUrl`) and fetches up to 80+ source files (`fetchGithubRepoFiles`).
-3. For larger repositories, files are split into Map-Reduce batches and summarized before a final synthesis pass.
-4. **Primary + Fallback Inference:** The evaluator calls your custom primary model (`ADAPTION_MODEL_ID` at `ADAPTION_API_BASE_URL`) with a shared **3–5 minute budget** (`ADAPTION_PRIMARY_TIMEOUT_MS`, default `180000` ms, capped at `300000` ms). If the primary endpoint is unreachable, fails, or exceeds the timeout budget, evaluation automatically continues on `ADAPTION_FALLBACK_MODEL_ID` (`glm-5.3-flash` at `ADAPTION_FALLBACK_BASE_URL`) with a 45-second per-request timeout.
-5. Results are normalized into a `ProjectVerificationReport` (`overallScore`, `verificationStatus`, `categoryScores`, `criticalIssues`), and positive score improvements award incremental technical credits.
+1. A student submits a GitHub repository URL or code snippet via the **async job queue** (`POST /api/projects/verify/async`, returning `202 Accepted` with a `jobId`; UI polls `GET /api/projects/verify/jobs/:jobId` with live progress bars so Render's reverse proxy never times out). The synchronous `POST /api/projects/verify` route remains available for backward compatibility.
+2. The backend validates the GitHub URL (`parseGithubRepoUrl`) and fetches **200+ source, config, script, and extensionless files** (`fetchGithubRepoFiles`, concurrency `12` with automatic retry on transient `429`/`5xx`).
+3. Files are chunked and split into bounded Map-Reduce batches (`<= 12` batches for large repos). An **adaptive worker-pool feeder** runs `2` concurrent batches on single-GPU direct endpoints (preventing GPU queue timeouts) and `6` on cloud endpoints.
+4. **Incremental SHA-256 Batch Caching:** Each batch summary is cached by the SHA-256 hash of its file paths and contents (6-hour TTL, 500-entry bound). Re-evaluating a repo after small edits skips unchanged batches and only sends modified batches to the model.
+5. **Primary + Fallback Inference:** The evaluator calls your custom primary model (`ADAPTION_MODEL_ID` at `ADAPTION_API_BASE_URL`) within its timeout budget (`ADAPTION_PRIMARY_TIMEOUT_MS`; Render-safe default `55s`), then automatically continues on `ADAPTION_FALLBACK_MODEL_ID` (`glm-5.3-flash` at `ADAPTION_FALLBACK_BASE_URL`) with a 45-second per-request timeout.
+6. Results are normalized into a `ProjectVerificationReport` (`overallScore`, `verificationStatus`, `categoryScores`, `criticalIssues`), and positive score improvements award incremental technical credits.
 
 ### Evaluation Pipeline
 
@@ -174,14 +175,24 @@ Adaption AI is intended to connect repository analysis with AI-powered assessmen
 Student Project Submission (GitHub URL / Code)
           |
           v
-  GitHub Source Fetch & Map-Reduce Batching
+  Async Job Queue (POST /api/projects/verify/async -> 202 jobId)
           |
           v
-  Primary Model (ADAPTION_MODEL_ID, 3-5 min budget)
+  GitHub Source Fetch (200+ files, 12x concurrency + retry)
           |
-          +--- [Success within budget] ---> Normalize Report & Award Credit Delta
+          v
+  SHA-256 Batch Cache ---> [Hit: reuse summary]
           |
-          +--- [Timeout / Error] ---------> Fallback Model (glm-5.3-flash, 45s) ---> Normalize Report & Award Credit Delta
+     [Miss: changed/new]
+          v
+  Adaptive Worker Pool (2x direct GPU / 6x cloud)
+          |
+          +--- Primary Model (fullstack_eval, vLLM FP8/AWQ + prefix caching)
+          |
+          +--- [Timeout / Error] ---> Fallback Model (glm-5.3-flash, 45s)
+          |
+          v
+  Synthesis -> Normalize Report -> Award Credit Delta -> Live Progress Complete
 ```
 
 ### Model Training & Dataset (`fullstack_eval`)

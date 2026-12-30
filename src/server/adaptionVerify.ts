@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 export interface ProjectVerificationIssue {
   title: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
@@ -675,6 +677,57 @@ export interface VerifyProgressUpdate {
   usedFallback?: boolean;
 }
 
+const BATCH_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_BATCH_CACHE_ENTRIES = 500;
+const BATCH_PROMPT_VERSION = 'v2';
+
+const batchSummaryCache = new Map<
+  string,
+  { summary: Record<string, unknown>; model: string; cachedAt: number }
+>();
+
+function computeBatchCacheKey(
+  batch: ReadonlyArray<{ path: string; content: string }>
+): string {
+  const hash = crypto.createHash('sha256');
+  hash.update(`${BATCH_PROMPT_VERSION}\0`);
+  for (const entry of batch) {
+    hash.update(entry.path);
+    hash.update('\0');
+    hash.update(entry.content);
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function getCachedBatchSummary(
+  key: string
+): { summary: Record<string, unknown>; model: string } | null {
+  const hit = batchSummaryCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.cachedAt > BATCH_CACHE_TTL_MS) {
+    batchSummaryCache.delete(key);
+    return null;
+  }
+  return { summary: hit.summary, model: hit.model };
+}
+
+function setCachedBatchSummary(
+  key: string,
+  summary: Record<string, unknown>,
+  model: string
+): void {
+  batchSummaryCache.set(key, { summary, model, cachedAt: Date.now() });
+  if (batchSummaryCache.size > MAX_BATCH_CACHE_ENTRIES) {
+    const oldestKey = batchSummaryCache.keys().next().value;
+    if (oldestKey) batchSummaryCache.delete(oldestKey);
+  }
+}
+
+export function clearBatchSummaryCacheForTest(): void {
+  batchSummaryCache.clear();
+}
+
 export async function evaluateProjectWithAdaption(params: {
   githubUrl?: string;
   code?: string;
@@ -898,6 +951,7 @@ Return ONLY valid raw JSON (no markdown fences) with:
 }`;
 
     let batchesCompleted = 0;
+    let cacheHits = 0;
     params.onProgress?.({
       status: 'evaluating',
       progress: 25,
@@ -909,35 +963,55 @@ Return ONLY valid raw JSON (no markdown fences) with:
       usedFallback: fallbackActivated,
     });
 
-    const batchConcurrency = isDirectChatEndpoint ? 4 : 6;
+    // Adaptive worker-pool concurrency: keep single-GPU direct endpoints steady (2 in flight)
+    // to prevent queue timeouts, and fan out wider (6 in flight) on cloud endpoints.
+    const batchConcurrency = isDirectChatEndpoint ? 2 : 6;
     const results = await mapWithConcurrency(batches, batchConcurrency, async (batch, idx) => {
-      const res = await callAdaptionModel({
-        baseUrl,
-        apiKey,
-        model,
-        isDirectChatEndpoint,
-        systemPrompt: batchSystemPrompt,
-        userPrompt: `${repoHeader}\nBatch ${idx + 1}/${batches.length}:\n\n${batch
-          .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
-          .join('\n\n')}`,
-        maxTokens: 450,
-        primaryDeadline,
-        shouldSkipPrimary: () => fallbackActivated,
-        onFallbackModel: (m) => {
-          fallbackActivated = true;
-          effectiveModel = m;
-        },
-      }).catch(() => ({
-        batch_score: 70,
-        strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
-        issues: [],
-      }));
+      const cacheKey = computeBatchCacheKey(batch);
+      const cached = getCachedBatchSummary(cacheKey);
+      let res: Record<string, unknown>;
+
+      if (cached) {
+        cacheHits += 1;
+        res = cached.summary;
+      } else {
+        let batchFailed = false;
+        res = await callAdaptionModel({
+          baseUrl,
+          apiKey,
+          model,
+          isDirectChatEndpoint,
+          systemPrompt: batchSystemPrompt,
+          userPrompt: `${repoHeader}\nBatch ${idx + 1}/${batches.length}:\n\n${batch
+            .map((f) => `--- FILE: ${f.path} ---\n${f.content}`)
+            .join('\n\n')}`,
+          maxTokens: 450,
+          primaryDeadline,
+          shouldSkipPrimary: () => fallbackActivated,
+          onFallbackModel: (m) => {
+            fallbackActivated = true;
+            effectiveModel = m;
+          },
+        }).catch(() => {
+          batchFailed = true;
+          return {
+            batch_score: 70,
+            strengths: `Reviewed ${batch.map((b) => b.path).join(', ')}.`,
+            issues: [],
+          };
+        });
+        if (!batchFailed) {
+          setCachedBatchSummary(cacheKey, res, effectiveModel);
+        }
+      }
+
       batchesCompleted += 1;
       const pct = 25 + Math.round((batchesCompleted / batches.length) * 55);
+      const cacheSuffix = cacheHits > 0 ? `, ${cacheHits} cached` : '';
       params.onProgress?.({
         status: 'evaluating',
         progress: pct,
-        stage: `Analyzed batch ${batchesCompleted}/${batches.length} (${effectiveModel})…`,
+        stage: `Analyzed batch ${batchesCompleted}/${batches.length} (${effectiveModel}${cacheSuffix})…`,
         filesAnalyzed: filesAnalyzed.length,
         batchesTotal: batches.length,
         batchesCompleted,
