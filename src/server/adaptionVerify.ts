@@ -583,14 +583,19 @@ async function callAdaptionModelOnce(params: {
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Connection failed';
+      console.error(`[Adaption AI] Unreachable endpoint (${params.baseUrl}):`, detail);
       throw new Error(
-        `Could not reach Adaption AI server at ${params.baseUrl} (${detail}).`
+        'AI verification service is temporarily unreachable. Please retry shortly.'
       );
     }
     if (!chatRes.ok) {
       const errText = await chatRes.text().catch(() => '');
+      console.error(
+        `[Adaption AI] Upstream error (${chatRes.status}) from ${params.baseUrl}:`,
+        errText.slice(0, 200) || chatRes.statusText
+      );
       throw new Error(
-        `Adaption Labs API error (${chatRes.status}): ${errText.slice(0, 200) || chatRes.statusText}`
+        `AI verification service returned an error (HTTP ${chatRes.status}). Please retry shortly.`
       );
     }
     responsePayload = (await chatRes.json()) as Record<string, unknown>;
@@ -737,7 +742,8 @@ export async function evaluateProjectWithAdaption(params: {
 }): Promise<ProjectVerificationReport> {
   const apiKey = (process.env.ADAPTION_API_KEY ?? '').trim();
   if (!apiKey) {
-    throw new Error('ADAPTION_API_KEY is not configured on the server.');
+    console.error('[Adaption AI] Missing ADAPTION_API_KEY environment variable.');
+    throw new Error('AI verification service is currently unavailable.');
   }
 
   const baseUrl = (

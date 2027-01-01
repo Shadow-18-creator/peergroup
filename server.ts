@@ -211,6 +211,7 @@ async function startServer() {
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
   const httpServer = http.createServer(app);
@@ -297,7 +298,7 @@ async function startServer() {
   // 2. Health & Auth Endpoints
   // -------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, stripeLive: isStripeLiveConfigured() });
+    res.json({ ok: true });
   });
 
   app.get('/api/rtc/config', requireAuth, (_req, res) => {

@@ -7,3 +7,16 @@ coverage/
 .env*
 !.env.example
 adaption-model/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
+secrets/
+uploads/
+.oxcode/
+.oxcode-memory/
+tmp-*
