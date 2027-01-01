@@ -81,6 +81,15 @@ import {
 } from './src/server/adaptionVerify.ts';
 import { enqueueVerifyJob, getVerifyJob } from './src/server/verifyQueue.ts';
 import {
+  buildTrainingDataset,
+  getLearningStats,
+  listLearningSamples,
+  optimizeAllMediumSamples,
+  recordLearningSample,
+  recordTrainingRun,
+  reviewLearningSample,
+} from './src/server/adaptionLearning.ts';
+import {
   awardHostedSessionBaseCredits,
   awardProjectTechnicalCredits,
   awardRoomMilestoneCredits,
@@ -2625,18 +2634,32 @@ async function startServer() {
     onProgress?: (update: VerifyProgressUpdate) => void
   ) => {
     const { projectId, githubUrl, code, title, description } = data;
+    let usedFallback = false;
     const report = await evaluateProjectWithAdaption({
       githubUrl: githubUrl?.trim() || undefined,
       code: code?.trim() || undefined,
       title: title ? sanitizeText(title, 140) : undefined,
       description: description ? sanitizeText(description, 1500) : undefined,
-      onProgress,
+      onProgress: (update) => {
+        if (update.usedFallback) usedFallback = true;
+        onProgress?.(update);
+      },
     });
     report.reportSignature = signVerificationReport(
       authUser.id,
       report.overallScore,
       report.verifiedAt
     );
+    // Fire-and-forget continuous learning tracker (redacts secrets/PII, segregates good/medium/bad)
+    void recordLearningSample({
+      projectId,
+      githubUrl: githubUrl?.trim() || undefined,
+      title: title ? sanitizeText(title, 140) : undefined,
+      description: description ? sanitizeText(description, 1500) : undefined,
+      codeExcerpt: code?.trim() || undefined,
+      report,
+      usedFallback,
+    });
     let savedToProject = false;
     let pointsAwardedDelta = 0;
     if (projectId) {
@@ -2754,6 +2777,98 @@ async function startServer() {
       const message =
         err instanceof Error ? err.message : 'Unable to verify project with Adaption AI.';
       res.status(400).json({ error: message });
+    }
+  });
+
+  // Admin-only Adaption AI continuous learning tracker, triage & dataset export
+  app.get('/api/admin/adaption/learning/stats', requireAdmin, async (_req, res) => {
+    try {
+      const stats = await getLearningStats();
+      res.json({ ok: true, ...stats });
+    } catch {
+      res.status(500).json({ error: 'Unable to load Adaption learning stats.' });
+    }
+  });
+
+  app.get('/api/admin/adaption/learning/samples', requireAdmin, async (req, res) => {
+    const rawTier = typeof req.query.tier === 'string' ? req.query.tier : undefined;
+    const tier =
+      rawTier === 'good' || rawTier === 'medium' || rawTier === 'bad'
+        ? rawTier
+        : undefined;
+    const limit = Number(req.query.limit) || 100;
+    try {
+      const samples = await listLearningSamples({ tier, limit });
+      res.json({ ok: true, count: samples.length, samples });
+    } catch {
+      res.status(500).json({ error: 'Unable to load learning samples.' });
+    }
+  });
+
+  app.post('/api/admin/adaption/learning/samples/:id/review', requireAdmin, async (req, res) => {
+    const reviewSchema = z.object({
+      verdict: z.enum(['pending', 'approved', 'rejected', 'needs_optimization']),
+    });
+    const parsed = reviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid review verdict.' });
+      return;
+    }
+    try {
+      const updated = await reviewLearningSample(req.params.id, parsed.data.verdict);
+      if (!updated) {
+        res.status(404).json({ error: 'Learning sample not found.' });
+        return;
+      }
+      res.json({ ok: true, sample: updated });
+    } catch {
+      res.status(500).json({ error: 'Unable to update learning sample verdict.' });
+    }
+  });
+
+  app.post('/api/admin/adaption/learning/optimize', requireAdmin, async (_req, res) => {
+    try {
+      const summary = await optimizeAllMediumSamples();
+      res.json({ ok: true, ...summary });
+    } catch {
+      res.status(500).json({ error: 'Unable to optimize medium samples.' });
+    }
+  });
+
+  app.get('/api/admin/adaption/learning/export', requireAdmin, async (req, res) => {
+    const format = req.query.format === 'dpo' ? 'dpo' : 'sft';
+    const rawRatio = Number(req.query.trainRatio);
+    const trainRatio = Number.isFinite(rawRatio) ? rawRatio : 0.85;
+    try {
+      const samples = await listLearningSamples({ limit: 500 });
+      const dataset = buildTrainingDataset(samples, { format, trainRatio });
+      res.json({ ok: true, ...dataset });
+    } catch {
+      res.status(500).json({ error: 'Unable to export training dataset.' });
+    }
+  });
+
+  app.post('/api/admin/adaption/learning/runs', requireAdmin, async (req, res) => {
+    const runSchema = z.object({
+      baseModel: z.string().min(1).max(160),
+      candidateModel: z.string().min(1).max(160),
+      datasetFormat: z.enum(['sft', 'dpo']).default('sft'),
+      trainSamplesCount: z.number().int().min(0),
+      holdoutSamplesCount: z.number().int().min(0),
+      baselineMetric: z.number().finite().optional(),
+      candidateMetric: z.number().finite().optional(),
+      notes: z.string().max(1000).optional(),
+    });
+    const parsed = runSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid training run payload.' });
+      return;
+    }
+    try {
+      const run = await recordTrainingRun(parsed.data);
+      res.status(201).json({ ok: true, run });
+    } catch {
+      res.status(500).json({ error: 'Unable to record training run.' });
     }
   });
 
