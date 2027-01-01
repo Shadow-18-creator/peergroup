@@ -797,7 +797,7 @@ export async function runExternalJudgeVerification(
  */
 export function buildTrainingDataset(
   samples: readonly LearningSample[],
-  options: { format?: 'sft' | 'dpo'; trainRatio?: number } = {}
+  options: { format?: 'sft' | 'dpo'; trainRatio?: number; stripMeta?: boolean } = {}
 ): {
   format: 'sft' | 'dpo';
   totalEligible: number;
@@ -855,9 +855,8 @@ export function buildTrainingDataset(
 
   const items: Array<{ repoGroupKey: string; record: Record<string, unknown> }> =
     format === 'sft'
-      ? good.map((s) => ({
-          repoGroupKey: s.repoGroupKey || computeRepoGroupKey(s),
-          record: {
+      ? good.map((s) => {
+          const base = {
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: buildBlindJudgePrompt(s).userPrompt },
@@ -872,16 +871,24 @@ export function buildTrainingDataset(
                 }),
               },
             ],
-            meta: {
-              id: s.id,
-              fingerprint: s.fingerprint,
-              repoGroupKey: s.repoGroupKey,
-              judgeStatus: s.judgeStatus,
-              qualityScore: s.qualityScore,
-              model: s.model,
-            },
-          },
-        }))
+          };
+          return {
+            repoGroupKey: s.repoGroupKey || computeRepoGroupKey(s),
+            record: options.stripMeta
+              ? base
+              : {
+                  ...base,
+                  meta: {
+                    id: s.id,
+                    fingerprint: s.fingerprint,
+                    repoGroupKey: s.repoGroupKey,
+                    judgeStatus: s.judgeStatus,
+                    qualityScore: s.qualityScore,
+                    model: s.model,
+                  },
+                },
+          };
+        })
       : dpoPairs.map((pair) => ({
           repoGroupKey: pair.repoGroupKey,
           record: {

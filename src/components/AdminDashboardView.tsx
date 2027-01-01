@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   BadgeCheck,
   BarChart3,
+  BrainCircuit,
   Check,
+  Download,
   History,
+  RefreshCw,
   RotateCcw,
   Shield,
+  Sparkles,
   UserX,
   X,
 } from 'lucide-react';
+import { apiRequest } from '../services/apiClient';
 import type { PeerSession } from '../utils/phase2';
 import type {
   AdminPeerRecord,
@@ -52,12 +57,40 @@ interface AdminDashboardViewProps {
 
 type AdminSection =
   | 'overview'
+  | 'learning'
   | 'peers'
   | 'masterclasses'
   | 'payments'
   | 'reports'
   | 'community'
   | 'audit';
+
+interface LearningStatsPayload {
+  totalTracked: number;
+  tiers: { good: number; silver_unverified: number; medium: number; bad: number };
+  avgQualityScore: number;
+  fallbackCount: number;
+  injectionBlockedCount: number;
+  pendingJudgeCount: number;
+  humanReviewCount: number;
+  dailyJudgeCallsUsed: number;
+  judgeDailyCap: number;
+  verifiedGoldCount: number;
+  dpoPairCount: number;
+}
+
+interface LearningSampleRow {
+  id: string;
+  tier: 'good' | 'silver_unverified' | 'medium' | 'bad';
+  judgeStatus: string;
+  qualityScore: number;
+  githubUrl?: string;
+  title?: string;
+  model: string;
+  studentGroundingRate?: number;
+  createdAt: string;
+  report: { overallScore: number };
+}
 
 export function AdminDashboardView({
   adminPeers,
@@ -78,6 +111,133 @@ export function AdminDashboardView({
   onToggleRemovePost,
 }: AdminDashboardViewProps) {
   const [section, setSection] = useState<AdminSection>('overview');
+  const [learningStats, setLearningStats] = useState<LearningStatsPayload | null>(null);
+  const [learningSamples, setLearningSamples] = useState<LearningSampleRow[]>([]);
+  const [learningTier, setLearningTier] = useState<'all' | 'good' | 'silver_unverified' | 'medium' | 'bad'>('all');
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [learningNotice, setLearningNotice] = useState('');
+
+  const loadLearningData = useCallback(async (tier: typeof learningTier = learningTier) => {
+    setLearningBusy(true);
+    setLearningNotice('');
+    try {
+      const qs = tier === 'all' ? '' : `tier=${encodeURIComponent(tier)}&`;
+      const [statsRes, samplesRes] = await Promise.all([
+        apiRequest<LearningStatsPayload & { ok: true }>('/api/admin/adaption/learning/stats'),
+        apiRequest<{ ok: true; samples: LearningSampleRow[] }>(
+          `/api/admin/adaption/learning/samples?${qs}limit=100`
+        ),
+      ]);
+      setLearningStats(statsRes);
+      setLearningSamples(samplesRes.samples || []);
+    } catch (err) {
+      setLearningNotice(err instanceof Error ? err.message : 'Unable to load learning data.');
+    } finally {
+      setLearningBusy(false);
+    }
+  }, [learningTier]);
+
+  useEffect(() => {
+    if (section === 'learning') {
+      void loadLearningData(learningTier);
+    }
+  }, [section, learningTier, loadLearningData]);
+
+  const triggerDownload = (filename: string, content: string) => {
+    const blob = new Blob([content], { type: 'application/jsonl;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportDataset = async (format: 'sft' | 'dpo') => {
+    setLearningBusy(true);
+    setLearningNotice('');
+    try {
+      const strip = format === 'sft' ? '&stripMeta=true' : '';
+      const res = await apiRequest<{
+        ok: true;
+        trainCount: number;
+        holdoutCount: number;
+        trainJsonl: string;
+        holdoutJsonl: string;
+      }>(`/api/admin/adaption/learning/export?format=${format}&trainRatio=0.85${strip}`);
+      if (res.trainCount > 0) {
+        triggerDownload(`peergroup-${format}-train.jsonl`, res.trainJsonl);
+      }
+      if (res.holdoutCount > 0) {
+        triggerDownload(`peergroup-${format}-holdout.jsonl`, res.holdoutJsonl);
+      }
+      setLearningNotice(
+        `Exported ${format.toUpperCase()}: ${res.trainCount} train / ${res.holdoutCount} holdout sample(s).`
+      );
+    } catch (err) {
+      setLearningNotice(err instanceof Error ? err.message : 'Export failed.');
+    } finally {
+      setLearningBusy(false);
+    }
+  };
+
+  const handleOptimizeMedium = async () => {
+    setLearningBusy(true);
+    try {
+      const res = await apiRequest<{ ok: true; scanned: number; cleaned: number }>(
+        '/api/admin/adaption/learning/optimize',
+        { method: 'POST', body: {} }
+      );
+      setLearningNotice(`Cleaned formatting on ${res.cleaned} medium sample(s) (scores preserved).`);
+      await loadLearningData(learningTier);
+    } catch (err) {
+      setLearningNotice(err instanceof Error ? err.message : 'Cleanup failed.');
+    } finally {
+      setLearningBusy(false);
+    }
+  };
+
+  const handleRunJudge = async () => {
+    setLearningBusy(true);
+    try {
+      const res = await apiRequest<{
+        ok: true;
+        processed: number;
+        promotedToGold: number;
+        dpoPairsCreated: number;
+        routedToHumanReview: number;
+        failed: number;
+      }>('/api/admin/adaption/learning/judge', { method: 'POST', body: { batchSize: 10 } });
+      setLearningNotice(
+        `Judged ${res.processed}: ${res.promotedToGold} Gold, ${res.dpoPairsCreated} DPO, ${res.routedToHumanReview} human review, ${res.failed} failed.`
+      );
+      await loadLearningData(learningTier);
+    } catch (err) {
+      setLearningNotice(err instanceof Error ? err.message : 'Blind judge run failed.');
+    } finally {
+      setLearningBusy(false);
+    }
+  };
+
+  const handleReviewSample = async (
+    sampleId: string,
+    verdict: 'approved' | 'rejected'
+  ) => {
+    setLearningBusy(true);
+    try {
+      await apiRequest(`/api/admin/adaption/learning/samples/${encodeURIComponent(sampleId)}/review`, {
+        method: 'POST',
+        body: { verdict },
+      });
+      await loadLearningData(learningTier);
+    } catch (err) {
+      setLearningNotice(err instanceof Error ? err.message : 'Review update failed.');
+    } finally {
+      setLearningBusy(false);
+    }
+  };
 
   const pendingReports = reports.filter((r) => r.status === 'pending').length;
   const totalGross = transactions.reduce((sum, tx) => sum + tx.grossUsd, 0);
@@ -104,6 +264,7 @@ export function AdminDashboardView({
         {(
           [
             { id: 'overview', label: 'Analytics' },
+            { id: 'learning', label: 'AI Learning' },
             { id: 'peers', label: `Peers (${adminPeers.length})` },
             { id: 'masterclasses', label: `Masterclasses (${masterclasses.length})` },
             { id: 'payments', label: `Payments & Refunds (${transactions.length})` },
@@ -485,6 +646,167 @@ export function AdminDashboardView({
             )}
           </section>
         </div>
+      )}
+
+      {/* ADAPTION AI CONTINUOUS LEARNING */}
+      {section === 'learning' && (
+        <section className="space-y-4 rounded-2xl border border-white/10 bg-[#071022]/85 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 font-display text-base font-semibold text-white">
+                <BrainCircuit className="h-4 w-4 text-[#00D9FF]" aria-hidden="true" />
+                Adaption AI learning data &amp; AutoScientist export
+              </h2>
+              <p className="mt-1 text-xs text-[#94A3B8]">
+                Stored in PostgreSQL <span className="font-mono-num text-[#7DD3FC]">analytics_events</span> (<span className="font-mono-num">adaption_learning_sample</span>). Only grounded Gold samples export to SFT.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={learningBusy}
+                onClick={() => void loadLearningData(learningTier)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${learningBusy ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                disabled={learningBusy}
+                onClick={() => void handleOptimizeMedium()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Clean Medium
+              </button>
+              <button
+                type="button"
+                disabled={learningBusy}
+                onClick={() => void handleRunJudge()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-[#7DD3FC] hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                Run Blind Judge
+              </button>
+              <button
+                type="button"
+                disabled={learningBusy}
+                onClick={() => void handleExportDataset('sft')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export SFT (AutoScientist)
+              </button>
+              <button
+                type="button"
+                disabled={learningBusy}
+                onClick={() => void handleExportDataset('dpo')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export DPO
+              </button>
+            </div>
+          </div>
+
+          {learningNotice && (
+            <div className="rounded-xl border border-white/10 bg-[#030712]/80 px-3.5 py-2 text-xs text-[#7DD3FC]">
+              {learningNotice}
+            </div>
+          )}
+
+          {learningStats && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+              {[
+                { label: 'Total Tracked', value: learningStats.totalTracked },
+                { label: 'Gold (SFT Ready)', value: learningStats.verifiedGoldCount },
+                { label: 'Silver Unverified', value: learningStats.tiers.silver_unverified },
+                { label: 'Medium', value: learningStats.tiers.medium },
+                { label: 'Bad (Quarantined)', value: learningStats.tiers.bad },
+                {
+                  label: `Judge (${learningStats.dailyJudgeCallsUsed}/${learningStats.judgeDailyCap})`,
+                  value: `${learningStats.pendingJudgeCount} pending · ${learningStats.dpoPairCount} DPO`,
+                },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="rounded-xl border border-white/8 bg-[#030712]/65 p-3"
+                >
+                  <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                    {card.label}
+                  </p>
+                  <p className="mt-1 font-mono-num text-sm font-semibold text-white">
+                    {card.value}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-1.5">
+            {(['all', 'good', 'silver_unverified', 'medium', 'bad'] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => setLearningTier(tier)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  learningTier === tier
+                    ? 'bg-[#00D9FF]/20 text-[#7DD3FC] border border-[#00D9FF]/40'
+                    : 'bg-white/5 text-[#94A3B8] border border-white/10 hover:text-white'
+                }`}
+              >
+                {tier === 'all' ? 'All' : tier}
+              </button>
+            ))}
+          </div>
+
+          {learningSamples.length === 0 ? (
+            <p className="text-xs text-[#94A3B8]">
+              No tracked samples found for this filter yet. Evaluate a project repository to populate this queue.
+            </p>
+          ) : (
+            <div className="space-y-2.5 text-xs">
+              {learningSamples.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#030712]/65 p-3.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-white">
+                      {s.title || s.githubUrl || s.id}
+                    </p>
+                    <p className="mt-0.5 font-mono-num text-[11px] text-[#94A3B8]">
+                      tier: <span className="text-[#7DD3FC]">{s.tier}</span> · judge:{' '}
+                      <span>{s.judgeStatus}</span> · score:{' '}
+                      <span>{s.report?.overallScore ?? 0}</span> · quality:{' '}
+                      <span>{s.qualityScore}</span> · grounding:{' '}
+                      <span>{Math.round((s.studentGroundingRate ?? 1) * 100)}%</span> · {s.model}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={learningBusy}
+                      onClick={() => void handleReviewSample(s.id, 'approved')}
+                      className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                    >
+                      Approve Gold
+                    </button>
+                    <button
+                      type="button"
+                      disabled={learningBusy}
+                      onClick={() => void handleReviewSample(s.id, 'rejected')}
+                      className="rounded-lg border border-rose-400/30 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      Reject Bad
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {/* IMMUTABLE AUDIT HISTORY */}

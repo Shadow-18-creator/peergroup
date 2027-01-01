@@ -2862,9 +2862,10 @@ async function startServer() {
     const format = req.query.format === 'dpo' ? 'dpo' : 'sft';
     const rawRatio = Number(req.query.trainRatio);
     const trainRatio = Number.isFinite(rawRatio) ? rawRatio : 0.85;
+    const stripMeta = req.query.stripMeta === 'true';
     try {
       const samples = await listLearningSamples({ limit: 500 });
-      const dataset = buildTrainingDataset(samples, { format, trainRatio });
+      const dataset = buildTrainingDataset(samples, { format, trainRatio, stripMeta });
       res.json({ ok: true, ...dataset });
     } catch {
       res.status(500).json({ error: 'Unable to export training dataset.' });
