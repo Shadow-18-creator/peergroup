@@ -10,6 +10,7 @@ const FALLBACK_MODEL_ID = 'glm-5.3-flash';
 process.env.ADAPTION_API_KEY = 'test-adaption-api-key';
 process.env.ADAPTION_MODEL_ID = PRIMARY_MODEL_ID;
 process.env.ADAPTION_API_BASE_URL = PRIMARY_BASE_URL;
+process.env.ADAPTION_ENABLE_FALLBACK = 'true';
 process.env.ADAPTION_FALLBACK_MODEL_ID = FALLBACK_MODEL_ID;
 process.env.ADAPTION_FALLBACK_BASE_URL = FALLBACK_BASE_URL;
 

@@ -85,6 +85,7 @@ import {
   getLearningStats,
   listLearningSamples,
   optimizeAllMediumSamples,
+  processPendingJudgeBatch,
   recordLearningSample,
   recordTrainingRun,
   reviewLearningSample,
@@ -2793,7 +2794,10 @@ async function startServer() {
   app.get('/api/admin/adaption/learning/samples', requireAdmin, async (req, res) => {
     const rawTier = typeof req.query.tier === 'string' ? req.query.tier : undefined;
     const tier =
-      rawTier === 'good' || rawTier === 'medium' || rawTier === 'bad'
+      rawTier === 'good' ||
+      rawTier === 'silver_unverified' ||
+      rawTier === 'medium' ||
+      rawTier === 'bad'
         ? rawTier
         : undefined;
     const limit = Number(req.query.limit) || 100;
@@ -2835,6 +2839,25 @@ async function startServer() {
     }
   });
 
+  app.post('/api/admin/adaption/learning/judge', requireAdmin, async (req, res) => {
+    const batchSchema = z.object({
+      batchSize: z.number().int().min(1).max(50).optional(),
+    });
+    const parsed = batchSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid judge batch request.' });
+      return;
+    }
+    try {
+      const result = await processPendingJudgeBatch({ batchSize: parsed.data.batchSize });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to process pending judge batch.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.get('/api/admin/adaption/learning/export', requireAdmin, async (req, res) => {
     const format = req.query.format === 'dpo' ? 'dpo' : 'sft';
     const rawRatio = Number(req.query.trainRatio);
@@ -2849,14 +2872,20 @@ async function startServer() {
   });
 
   app.post('/api/admin/adaption/learning/runs', requireAdmin, async (req, res) => {
+    const metricsSchema = z.object({
+      jsonValidityRate: z.number().finite().min(0).max(1),
+      holdoutScoreMAE: z.number().finite().min(0),
+      hallucinatedFileRate: z.number().finite().min(0).max(1),
+      adversarialInjectionPassRate: z.number().finite().min(0).max(1),
+    });
     const runSchema = z.object({
       baseModel: z.string().min(1).max(160),
       candidateModel: z.string().min(1).max(160),
       datasetFormat: z.enum(['sft', 'dpo']).default('sft'),
       trainSamplesCount: z.number().int().min(0),
       holdoutSamplesCount: z.number().int().min(0),
-      baselineMetric: z.number().finite().optional(),
-      candidateMetric: z.number().finite().optional(),
+      baseline: metricsSchema.optional(),
+      candidate: metricsSchema.optional(),
       notes: z.string().max(1000).optional(),
     });
     const parsed = runSchema.safeParse(req.body);

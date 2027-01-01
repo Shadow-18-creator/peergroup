@@ -31,6 +31,8 @@ export interface VerifyJob {
   batchesCompleted?: number;
   model?: string;
   usedFallback?: boolean;
+  elapsedSec?: number;
+  estimatedRemainingSec?: number;
   result?: VerifyJobResult;
   error?: string;
   createdAt: string;
@@ -108,6 +110,10 @@ export function enqueueVerifyJob(params: {
               : {}),
             ...(update.model !== undefined ? { model: update.model } : {}),
             ...(update.usedFallback !== undefined ? { usedFallback: update.usedFallback } : {}),
+            ...(update.elapsedSec !== undefined ? { elapsedSec: update.elapsedSec } : {}),
+            ...(update.estimatedRemainingSec !== undefined
+              ? { estimatedRemainingSec: update.estimatedRemainingSec }
+              : {}),
           });
         });
 

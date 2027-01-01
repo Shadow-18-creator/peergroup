@@ -517,10 +517,15 @@ const ADAPTION_FALLBACK_MODEL = (
 ).trim();
 const ADAPTION_FALLBACK_TIMEOUT_MS = 45_000;
 
+function isFallbackEnabled(): boolean {
+  return process.env.ADAPTION_ENABLE_FALLBACK === 'true';
+}
+
 function getPrimaryTimeoutMs(): number {
   const raw = Number(process.env.ADAPTION_PRIMARY_TIMEOUT_MS);
-  const defaultMs = process.env.RENDER ? 55_000 : 180_000;
-  const maxMs = process.env.RENDER ? 65_000 : 300_000;
+  // Generous per-attempt budget so slow/cold-starting trained model GPUs never drop mid-evaluation.
+  const defaultMs = process.env.RENDER ? 120_000 : 300_000;
+  const maxMs = 900_000; // 15 min per attempt safety cap against dead TCP sockets
   if (!Number.isFinite(raw) || raw <= 0) return defaultMs;
   return Math.min(Math.max(Math.round(raw), 10_000), maxMs);
 }
@@ -617,16 +622,18 @@ async function callAdaptionModel(params: {
   shouldSkipPrimary?: () => boolean;
   onFallbackModel?: (fallbackModel: string) => void;
 }): Promise<Record<string, unknown>> {
+  const fallbackAllowed = isFallbackEnabled();
   const isAlreadyCloudFallback =
     params.baseUrl === ADAPTION_CLOUD_BASE_URL &&
     params.model === ADAPTION_FALLBACK_MODEL;
 
   const remainingPrimaryMs =
-    params.primaryDeadline !== undefined
+    fallbackAllowed && params.primaryDeadline !== undefined
       ? params.primaryDeadline - Date.now()
       : getPrimaryTimeoutMs();
 
   if (
+    fallbackAllowed &&
     !isAlreadyCloudFallback &&
     (params.shouldSkipPrimary?.() || remainingPrimaryMs <= 0)
   ) {
@@ -643,31 +650,47 @@ async function callAdaptionModel(params: {
     });
   }
 
-  try {
-    return await callAdaptionModelOnce({
-      ...params,
-      timeoutMs: Math.max(remainingPrimaryMs, 1_000),
-    });
-  } catch (primaryErr) {
-    if (isAlreadyCloudFallback) {
-      throw primaryErr;
+  // Primary-only mode (default): retry transient errors/cold starts with backoff so work is never dropped.
+  const maxAttempts = fallbackAllowed ? 1 : 3;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await callAdaptionModelOnce({
+        ...params,
+        timeoutMs: fallbackAllowed ? Math.max(remainingPrimaryMs, 1_000) : getPrimaryTimeoutMs(),
+      });
+    } catch (primaryErr) {
+      lastErr = primaryErr;
+      if (fallbackAllowed || attempt >= maxAttempts) {
+        break;
+      }
+      const delayMs = attempt === 1 ? 1_000 : attempt === 2 ? 3_000 : 6_000;
+      console.warn(
+        `[Adaption AI] Primary model attempt ${attempt}/${maxAttempts} failed; retrying in ${delayMs}ms (keeping trained model as primary):`,
+        primaryErr instanceof Error ? primaryErr.message : primaryErr
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
     }
-    console.warn(
-      `[Adaption AI] Primary endpoint (${params.baseUrl} / ${params.model}) failed or exceeded timeout budget, falling back to ${ADAPTION_FALLBACK_MODEL}:`,
-      primaryErr instanceof Error ? primaryErr.message : primaryErr
-    );
-    params.onFallbackModel?.(ADAPTION_FALLBACK_MODEL);
-    return await callAdaptionModelOnce({
-      baseUrl: ADAPTION_CLOUD_BASE_URL,
-      apiKey: params.apiKey,
-      model: ADAPTION_FALLBACK_MODEL,
-      isDirectChatEndpoint: false,
-      systemPrompt: params.systemPrompt,
-      userPrompt: params.userPrompt,
-      maxTokens: params.maxTokens,
-      timeoutMs: ADAPTION_FALLBACK_TIMEOUT_MS,
-    });
   }
+
+  if (!fallbackAllowed || isAlreadyCloudFallback) {
+    throw lastErr;
+  }
+  console.warn(
+    `[Adaption AI] Primary endpoint (${params.baseUrl} / ${params.model}) failed or exceeded timeout budget, falling back to ${ADAPTION_FALLBACK_MODEL}:`,
+    lastErr instanceof Error ? lastErr.message : lastErr
+  );
+  params.onFallbackModel?.(ADAPTION_FALLBACK_MODEL);
+  return await callAdaptionModelOnce({
+    baseUrl: ADAPTION_CLOUD_BASE_URL,
+    apiKey: params.apiKey,
+    model: ADAPTION_FALLBACK_MODEL,
+    isDirectChatEndpoint: false,
+    systemPrompt: params.systemPrompt,
+    userPrompt: params.userPrompt,
+    maxTokens: params.maxTokens,
+    timeoutMs: ADAPTION_FALLBACK_TIMEOUT_MS,
+  });
 }
 
 export interface VerifyProgressUpdate {
@@ -680,6 +703,8 @@ export interface VerifyProgressUpdate {
   batchesCompleted?: number;
   model?: string;
   usedFallback?: boolean;
+  elapsedSec?: number;
+  estimatedRemainingSec?: number;
 }
 
 const BATCH_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -894,7 +919,10 @@ STRICT RULES:
 
   let effectiveModel = model;
   let fallbackActivated = false;
-  const primaryDeadline = Date.now() + getPrimaryTimeoutMs();
+  const evalStartMs = Date.now();
+  const primaryDeadline = isFallbackEnabled()
+    ? evalStartMs + getPrimaryTimeoutMs()
+    : undefined;
   let parsedJson: Record<string, unknown>;
 
   if (batches.length <= 1) {
@@ -1013,6 +1041,13 @@ Return ONLY valid raw JSON (no markdown fences) with:
 
       batchesCompleted += 1;
       const pct = 25 + Math.round((batchesCompleted / batches.length) * 55);
+      const elapsedSec = Math.max(0, Math.round((Date.now() - evalStartMs) / 1000));
+      const avgBatchSec = elapsedSec / Math.max(1, batchesCompleted);
+      const remainingBatches = Math.max(0, batches.length - batchesCompleted);
+      const estimatedRemainingSec = Math.max(
+        5,
+        Math.round(remainingBatches * avgBatchSec + Math.max(8, avgBatchSec * 0.8))
+      );
       const cacheSuffix = cacheHits > 0 ? `, ${cacheHits} cached` : '';
       params.onProgress?.({
         status: 'evaluating',
@@ -1023,6 +1058,8 @@ Return ONLY valid raw JSON (no markdown fences) with:
         batchesCompleted,
         model: effectiveModel,
         usedFallback: fallbackActivated,
+        elapsedSec,
+        estimatedRemainingSec,
       });
       return res;
     });
