@@ -311,19 +311,56 @@ For a production build, use the scripts defined in `package.json`.
 Unit and integration tests use Node's built-in test runner through `tsx`:
 
 ```bash
-npx tsx --test src/utils/*.test.ts
+npm test
 ```
 
-Static type checking (the `lint` script) runs:
+*(Equivalent to `npx tsx --test src/utils/*.test.ts` — **93 / 93 tests passing** across 14 test files.)*
+
+Static type checking (`lint`) and production build (`build`):
 
 ```bash
 npm run lint
+npm run build
 ```
 
+| Suite | Command | Status | Result | Duration |
+|---|---|---|---|---|
+| TypeScript static check | `npm run lint` | **PASS** | 0 errors | 7.34s |
+| Unit & integration tests | `npm test` | **PASS** | **93 passed / 0 failed** (14 files) | 23.95s |
+| Production Vite build | `npm run build` | **PASS** | 0 errors (1,729 modules) | 6.05s (0.91s Vite) |
+
 The tests cover matching, community groups, institute credits and leaderboards,
-payments, security helpers, session validation, masterclasses, study rooms, and the
-Adaption AI evaluator (including batch/map-reduce and fallback behaviour). The
-feature-by-feature coverage map lives in [`CHANGELOG.md`](./CHANGELOG.md).
+payments, security helpers, session validation, masterclasses, study rooms, meeting
+invites, starter profiles, the async verification job queue, and the Adaption AI
+evaluator (200+ file fetching, map-reduce batching, SHA-256 batch caching, and fallback
+behavior). The feature-by-feature coverage map lives in [`CHANGELOG.md`](./CHANGELOG.md).
+
+---
+
+### Performance, Load Testing & Server Capacity (k6 v2.4.0)
+
+Benchmarked locally against `NODE_ENV=production` (`http://127.0.0.1:3100`, single Node.js worker) on Windows 11 (`Snapdragon X` 8 cores / 8 logical CPUs, `15.61 GB RAM`, Node `v26.13.0`). Production Render was never stress-tested.
+
+| Test | Scenario | Requests | Peak VUs | Throughput | Error Rate | Avg Latency | p(95) Latency | Max Latency |
+|---|---|---|---|---|---|---|---|---|
+| **Baseline** | Ramp `20→400` VUs (1s sleep) | 8,702 | 397 | 114.49 req/s | **0.00%** | 0.99 ms | **2.65 ms** | 39.53 ms |
+| **Spike** | Surge `0→200` VUs in 10s (1s sleep) | 8,080 | 200 | 159.93 req/s | **0.00%** | 1.23 ms | **2.93 ms** | 26.44 ms |
+| **Heavy / Volume** | `80` VUs, 0s sleep (`shared-iterations`) | 12,000 | 80 | **7,180.02 req/s** | **0.00%** | 9.04 ms | **20.43 ms** | 173.25 ms |
+| **Breaking Point** | `/api/health` ramp `100→1,500` VUs (0s sleep) | **414,963** | **1,474** | **6,898.67 req/s** | **0.00%** | 74.45 ms | **230.18 ms** | 1,305.30 ms |
+| **Soak (60s)** | Constant `50` VUs (0.1s sleep) | 29,232 | 50 | 486.49 req/s | **0.00%** | 1.17 ms | **3.23 ms** | 46.48 ms |
+| **DB Read (Supabase)** | `GET /sitemap.xml` (`10` VUs, 60 iters) | 60 | 10 | 27.47 req/s | **0.00%** | 140.31 ms | **431.22 ms** | 504.16 ms |
+
+- **Express 1-Worker Raw Capacity (`GET /api/health`, 100 VUs, 20,000 reqs):** **`26,921.59 req/s`**, `0.00%` errors, avg `3.36 ms`, p(95) `5.65 ms`.
+- **Authentication Hot-Path (`scrypt` + HMAC token sign/verify, 40 runs):** **`16.51 logins/s`** single-thread, avg `60.55 ms`, p(95) `81.78 ms`, max `123.89 ms`.
+- **Memory & Stability:** After **443,745** load-test requests, server RAM settled at **133.5 MB** (`43.98s` CPU). During the 60s soak (`29,232` reqs), RAM stayed flat (**172.2 MB → 163.3 MB**, zero leak).
+- **Multi-Worker / Staging Notes:** Windows `node:cluster` does not share bound loopback ports across forked workers; in production, horizontal scaling uses multiple container instances. Destructive concurrent DB write floods and 30–60 minute distributed soak tests should be run against a dedicated staging PostgreSQL database.
+
+---
+
+### SEO & Always-On Readiness
+
+- **SEO:** Static and dynamic [`robots.txt`](./public/robots.txt), [`sitemap.xml`](./public/sitemap.xml) (with dynamic masterclasses, projects, and active peer profiles), [`site.webmanifest`](./public/site.webmanifest), canonical URL, Open Graph / Twitter Card images, and JSON-LD `WebApplication` schema in [`index.html`](./index.html).
+- **Keep-Alive:** UptimeRobot 5-minute external monitor + production `RENDER_EXTERNAL_URL` 4-minute self-ping (`server.ts`) + retry-until-200 GitHub Actions backup workflow ([`.github/workflows/keep-alive.yml`](./.github/workflows/keep-alive.yml)).
 
 ---
 
