@@ -124,7 +124,7 @@ export function FinalCtaFooter({ onOpenModal, earlyAccessCount }: FinalCtaFooter
           </nav>
 
           <p className="text-xs text-[#94A3B8]">
-            © {new Date().getFullYear()} PeerGroup. All rights reserved.
+            © {new Date().getFullYear()} PeerGroup. All rights reserved to Devansh Sharma and Ruhani Layal.
           </p>
         </div>
       </footer>
